@@ -141,7 +141,7 @@ const wideHarness = new Function('CFG', `
   const model = buildModel();
   return {
     conf: genConf(model), msgs: validate(model), est: tunnelBlobEstimate(),
-    build: genBuildYaml(model),
+    build: genBuildYaml(model), sides: model.sides,
   };
 `);
 
@@ -257,6 +257,96 @@ const CMAKE_ARGS_SIDES = {
   });
   ok(!bare.build.includes('cmake-args:'), 'no flags -> no cmake-args line');
 }
+
+// ---------------------------------------------------------------------------
+// Extension power rail (torabo-ext-rail) — the LED's anode supply
+//
+// The 3-colour LED's common anode is fed from that half's extension rail
+// P0.24 (/POW). A half with an ext TRACKPAD gets the rail for free: the pad's
+// driver claims the same pin as its power-gpios (which is why such a half lights
+// even with the FFC unplugged). A half with an ext ENCODER (mechanical, no POW)
+// or with no ext device at all has nobody raising it, and its LED stays dark
+// (hardware, 2026-09-08). So the builder emits torabo-ext-rail for a half whose
+// extension BOARD is 'led' AND whose extension DEVICE is not a pad -- and must
+// NOT emit it next to a pad, where the hog would fight the pad driver for P0.24.
+//
+// `state.sides[x].ext` is the BOARD (none|fpc|led); `sideDevices(x).ext` is the
+// DEVICE (none|pad|encoder). The cases below turn each of those knobs alone.
+// ---------------------------------------------------------------------------
+const FEATURES_PLAIN = { trackball:true, macros:true, combos:true, layers:true, layersN:10, trackpadlive:false, liveFeed:true };
+const RAIL = 'torabo-ext-rail';
+
+function railCase(name, { central, sides, features, want }) {
+  console.log(`\n== ext-rail case: ${name} ==`);
+  const out = wideHarness({ central, sides, features: features || FEATURES_PLAIN });
+  for (const [side, expected] of Object.entries(want)) {
+    const has = out.sides[side].includes(RAIL);
+    ok(has === expected, `${side}: ${expected ? 'has' : 'NO'} ${RAIL} (got ${has})`);
+  }
+  return out;
+}
+
+// (a) the build that exposed this: right central = standard trackball + ext
+//     ENCODER + LED board. Nothing else raises P0.24, so the hog is what lights it.
+{
+  const out = railCase('a) central: LED board + ext encoder -> rail', {
+    central: 'right',
+    sides: { left: { std:'none', ext:'none', extDev:'none' },
+             right:{ std:'ball', ext:'led',  extDev:'encoder' } },
+    want: { right: true, left: false },
+  });
+  ok(out.sides.right.includes('torabo-led-live'), 'right: torabo-led-live is still there');
+  ok(out.sides.right.includes('input-encoder-ext'), 'right: input-encoder-ext is still there');
+}
+
+// (b) same LED board, but the ext device is a PAD: the pad's power-gpios already
+//     owns P0.24, so a hog there would collide. Must not be emitted.
+{
+  const out = railCase('b) central: LED board + ext pad -> NO rail (pad owns P0.24)', {
+    central: 'right',
+    sides: { left: { std:'none', ext:'none', extDev:'none' },
+             right:{ std:'ball', ext:'led',  extDev:'pad' } },
+    want: { right: false, left: false },
+  });
+  ok(out.sides.right.includes('input-trackpad-ext'), 'right: input-trackpad-ext raises the rail instead');
+}
+
+// (c) an extender with no LED on it (board = fpc): nothing to light, no rail.
+railCase('c) central: plain fpc extender + ext encoder -> NO rail', {
+  central: 'right',
+  sides: { left: { std:'none', ext:'none', extDev:'none' },
+           right:{ std:'ball', ext:'fpc',  extDev:'encoder' } },
+  want: { right: false, left: false },
+});
+
+// (d) LED board with NO ext device (passthrough / LED-only, PATTERN-MATRIX rule 4):
+//     still nobody raising the rail, so it still needs the hog.
+railCase('d) central: LED board + no ext device -> rail', {
+  central: 'right',
+  sides: { left: { std:'none', ext:'none', extDev:'none' },
+           right:{ std:'ball', ext:'led',  extDev:'none' } },
+  want: { right: true, left: false },
+});
+
+// (e) the rule is PER HALF, and the peripheral list is built separately: an
+//     LED+encoder peripheral needs the hog while the central without an LED board
+//     does not -- even though the central is the half holding the rule table.
+{
+  const out = railCase('e) peripheral: LED board + ext encoder -> rail on that half only', {
+    central: 'right',
+    sides: { left: { std:'none', ext:'led',  extDev:'encoder' },
+             right:{ std:'ball', ext:'none', extDev:'none' } },
+    want: { left: true, right: false },
+  });
+  ok(out.sides.left.includes('torabo-led-ext-periph'), 'left: torabo-led-ext-periph is still there');
+  ok(out.sides.right.includes('torabo-led-live'), 'right: central still holds the rule table');
+}
+railCase('f) peripheral: LED board + ext pad -> NO rail', {
+  central: 'right',
+  sides: { left: { std:'none', ext:'led',  extDev:'pad' },
+           right:{ std:'ball', ext:'none', extDev:'none' } },
+  want: { left: false, right: false },
+});
 
 console.log(`\n---------------------------------------------`);
 console.log(`passed: ${passed}   failed: ${failed}`);

@@ -2,8 +2,12 @@
  * torabo-led-live — the 3-colour extender LED on the CENTRAL half, driven by the
  * runtime rule table instead of the hardcoded status_led_ext behaviour.
  *
- * Cathode-driven common-anode array (anode on the extender's P0.24 rail). Lights
- * regardless of whether an ext pad is present (verified on hardware 2026-08-29).
+ * Cathode-driven common-anode array; the anode is fed from the extender's
+ * P0.24 (/POW) rail, so that rail must be high for anything to light. On a half
+ * with an ext trackpad the pad's driver raises it (power-gpios), which is why it
+ * lights even with the FFC unplugged (verified on hardware 2026-08-29). On a half
+ * with an ext encoder or nothing, add torabo-ext-rail — otherwise nobody raises
+ * P0.24 and the LED stays dark (verified on hardware 2026-09-08).
  * GPIO_ACTIVE_LOW so gpio_pin_set_dt(_, 1) lights a channel.
  *
  *   red          = P1.11

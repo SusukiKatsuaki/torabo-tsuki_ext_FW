@@ -63,6 +63,7 @@ west が Malformed manifest で落ちます）。この fork の `app/west.yml` 
 | `torabo-encoder-btn-split-ext` | 配線 | peripheral | 同上（P0.29＝拡張） | central に `-recv` |
 | `torabo-encoder-btn-recv` | 配線 | central | split 中継されたボタンを central 側で受ける（input-split reg 2） | 相手に `-split*` |
 | `torabo-led-ext-periph` | 配線 | peripheral | peripheral 側の拡張LED。ルールは持たず central の描画を受ける | central に `torabo-led-live` |
+| `torabo-ext-rail` | 配線 | 任意（LEDのある半身） | 拡張レール **P0.24 (/POW)** を gpio-hog で上げっぱなしにする。LED のアノード電源 | **拡張パッドと同居禁止**（パッドの `power-gpios` と衝突） |
 | `torabo-logdiag` | ユーティリティ | 任意 | 起動ログ取りこぼし対策（大バッファ＋ログ処理遅延）。zmk-usb-logging と併用 | — |
 
 ---
@@ -125,6 +126,13 @@ peripheral 側にボタンがある場合だけ、central に `torabo-encoder-bt
 ### LED（peripheral 側）
 - **`torabo-led-ext-periph`** — peripheral 側の拡張LED（GPIO P1.11/P1.10/P1.02）。ルールは持たず、central が `torabo-led-live` で描画した (色, パターン) を split で受けて光る。
 
+### 拡張レールの電源（LED を光らせる前提）
+- **`torabo-ext-rail`** — 拡張レール **P0.24 (/POW)** を gpio-hog（`output-high`, `NRF_GPIO_DRIVE_H1`）で起動時から上げっぱなしにする。LED の共通アノードはこのレールから給電されているので、High でないとカソード側（P1.11/P1.10/P1.02）を叩いても光らない。
+  - 拡張**パッド**を載せた半身では**不要**。パッドのドライバが `power-gpios = <&gpio0 24 (GPIO_ACTIVE_HIGH | NRF_GPIO_DRIVE_H1)>` で自分の電源としてレールを上げるため、LED もついでに光る（FFC を抜いていても光るのはこのため）。
+  - **⚠ 拡張パッドと同じ半身に載せてはいけない。** パッドのドライバが同じ P0.24 を要求するため、hog と所有権が衝突する。
+  - 拡張が **EC11 エンコーダ**（`input-encoder-ext` は機械式で P0.24 を使わない）や **デバイス無し**（LED 基盤だけ）の半身では、誰もレールを上げないので**これが必須**（実機確認 2026-09-08: 右central＝標準トラックボール＋拡張エンコーダ＋LED基盤 で LED が点かなかった）。
+  - `CONFIG_GPIO_HOGS=y` を同梱。これが無いと hog ノードは黙って無視される。
+
 ---
 
 ## 4. 「機能＋配線」の組で使うもの
@@ -133,7 +141,7 @@ peripheral 側にボタンがある場合だけ、central に `torabo-encoder-bt
 
 - **トラックパッド** = 土台（`input-trackpad-ext*`）＋ 機能（`torabo-trackpad` か `torabo-trackpad-live-*`）
 - **エンコーダ** = 回転（`torabo-encoder-live`）＋ ボタン配線（`torabo-encoder-btn-*`、split なら central に `-recv`）
-- **拡張LED** = central（`torabo-led-live`）＋ peripheral 側があれば（`torabo-led-ext-periph`）
+- **拡張LED** = central（`torabo-led-live`）＋ peripheral 側があれば（`torabo-led-ext-periph`）＋ **拡張パッドが載っていない半身には `torabo-ext-rail`**（アノード電源 P0.24 を上げる者が他に居ないため）
 
 この組み合わせと左右の割り当ては構成ごとに変わります。手で間違えやすいので、迷ったら
 [firmware-builder](https://tak-2025.github.io/torabo-tsuki_ext_FW/) に生成させてください（対応パターンは

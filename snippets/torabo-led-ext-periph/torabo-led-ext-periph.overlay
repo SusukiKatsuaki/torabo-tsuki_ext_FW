@@ -8,8 +8,10 @@
  * behavior's device name in a char[16] and silently truncates a longer one, after
  * which it never resolves here and the LED just stays dark.
  *
- * The anode sits on the extender's P0.24 rail; the LED lights regardless of
- * whether an ext pad is present (verified on hardware 2026-08-29).
+ * The anode is fed from the extender's P0.24 (/POW) rail. An ext trackpad's
+ * driver raises that rail as its own power-gpios (so the LED lights even with the
+ * FFC unplugged — verified 2026-08-29); with an ext encoder or no ext device,
+ * nothing raises it, so pair this with torabo-ext-rail (verified 2026-09-08).
  */
 
 #include <zephyr/dt-bindings/gpio/gpio.h>

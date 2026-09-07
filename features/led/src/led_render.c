@@ -3,13 +3,17 @@
  *
  * Two things it has to get right:
  *
- * 1. NEVER drive two channels at once. The 3-colour array shares one anode
- *    whose supply cannot source enough current for two colours at the same
- *    time. (It is NOT the extender's P0.24 rail — the board lights with
- *    nothing on that rail; an earlier revision of this comment said otherwise.) So a "mixed" colour is time-
- *    multiplexed one channel at a time, fast enough that persistence of vision
- *    blends it. Peak current stays at the single-channel budget — which also
- *    means a mixed colour costs no more battery than a single one.
+ * 1. NEVER drive two channels at once. The 3-colour array shares one anode,
+ *    fed from the extender's P0.24 (/POW) rail, and that rail cannot source
+ *    enough current for two colours at the same time. So a "mixed" colour is
+ *    time-multiplexed one channel at a time, fast enough that persistence of
+ *    vision blends it. Peak current stays at the single-channel budget — which
+ *    also means a mixed colour costs no more battery than a single one.
+ *
+ *    (Who raises P0.24 is a build-time question this file does not answer: an
+ *    ext trackpad's driver raises it as its own power-gpios, and on a half with
+ *    no pad the torabo-ext-rail snippet hogs the pin high. Either way it is
+ *    high before this renderer runs.)
  *    (This constraint is inherited from status_led_ext, which discovered it.)
  *
  * 2. Duty cycle is the ONLY battery lever (there is no PWM). The blink patterns

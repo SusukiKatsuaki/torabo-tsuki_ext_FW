@@ -35,6 +35,7 @@ Authoritative enumeration of every valid hardware configuration for the torabo-t
 | `encX` | `input-encoder-ext`（＋ central 受けの `input-encoder-ext-recv`）extension-FFC EC11; same split-sensor semantics | **EXISTING**（実装済, 未実機検証）|
 | `btn` | エンコーダ押しボタン。**`kscan-gpio-direct` ではなく input 経路**で実装した（キー位置を消費しないので transform / keymap は無改造）。配置別に `torabo-encoder-btn-local`(central P0.19) / `-local-ext`(central P0.29) / `-split`(periph P0.19) / `-split-ext`(periph P0.29) ＋ central 側の `torabo-encoder-btn-recv` | **EXISTING**（実装済, 未実機検証）|
 | `LED` | `torabo-led-live` (central; rule table + GATT, drives both sides) ＋ `torabo-led-ext-periph` (peripheral display side) | EXISTING |
+| `extRail` | `torabo-ext-rail` — gpio-hog that drives the extension power rail **P0.24 (/POW)** high, which is where the LED's common anode is fed from. Needed only on a half whose extension device is NOT a pad (a pad's driver raises the same pin via `power-gpios`; a hog there would collide) | **EXISTING**（2026-09-08 実装）|
 
 **Tier codes:** `BN` = BUILDABLE-NOW · `ENC` = needs-encoder-FW · `PEXT` = needs-peripheral-extension-FW · `REG1` = needs-reg1-twin. Tiers combine (`ENC+PEXT` etc.).
 **⚠ 2026-08-29 現在、`ENC` / `PEXT` / `REG1` の依存はすべて実装済みで、実効的には全 144 構成が `BN` です。** 以下の tier 列は当時の記録です。
@@ -63,7 +64,8 @@ Side = {
 3. **Extension device requires an extender:** `extensionDevice ≠ none` ⇒ `extenderType ≠ none`.
 4. `extenderType ≠ none` with `extensionDevice = none` is **legal** (passthrough / LED-only).
 5. `extenderType = fpc-led` adds the LED snippets (docs/SNIPPETS.md §3/§4): the central gets `torabo-led-live` (rule table + GATT, drives both sides), and a peripheral with `extenderType = fpc-led` additionally gets `torabo-led-ext-periph` (receives (color, pattern) from the central over split). The legacy fixed-behaviour `torabo-status-led-ext` was removed in favour of this one path.
-6. Encoder is allowed on BOTH connectors (confirmed decision). It uses only GPIO (no POW rail).
+5a. **The LED needs its rail raised.** The LED array's common anode is fed from that half's extension power rail **P0.24 (/POW)**. A half with `extensionDevice = pad` gets it for free — the pad's driver claims the same pin as its `power-gpios` (which is why such a half lights even with the FFC unplugged, verified 2026-08-29). A half with `extensionDevice ∈ {encoder, none}` has nobody raising it, and its LED stays dark (verified 2026-09-08). So: **`extenderType = fpc-led` AND `extensionDevice ≠ pad` ⇒ that half also gets `torabo-ext-rail`** (a gpio-hog on P0.24). Conversely it must **never** be emitted for a half with `extensionDevice = pad` — the hog and the pad driver would both claim the pin. This is per-half, on the central and on the peripheral alike.
+6. Encoder is allowed on BOTH connectors (confirmed decision). It uses only GPIO (no POW rail) — which is exactly why an LED on the same half needs `torabo-ext-rail` (rule 5a).
 
 ### 1.3 Enumeration of valid per-side states
 
@@ -95,8 +97,8 @@ Every (device × connector × role) cell. "Central adds" = fragments that go on 
 | Device | Conn | Role | Fragments on that side | Central adds | Status |
 |---|---|---|---|---|---|
 | — always — | — | central | `base` = `studio-rpc-usb-uart` + `split-central` | — | EXISTING |
-| — LED — | ext (extender=FPC+LED) | central | `torabo-led-live` | — | EXISTING |
-| — LED — | ext (extender=FPC+LED) | peripheral | `torabo-led-ext-periph` | `torabo-led-live` | EXISTING |
+| — LED — | ext (extender=FPC+LED) | central | `torabo-led-live` （＋ `extensionDevice ≠ pad` なら `torabo-ext-rail`）| — | EXISTING |
+| — LED — | ext (extender=FPC+LED) | peripheral | `torabo-led-ext-periph` （＋ `extensionDevice ≠ pad` なら `torabo-ext-rail`）| `torabo-led-live` | EXISTING |
 | Trackball | standard | central | `tb` + `lst` | — | EXISTING |
 | Trackball | standard | peripheral | `tb` + `spl0` | `rcv0` | EXISTING |
 | Trackball | extension | any | **INVALID** (no SPI on extension) | — | n/a |

@@ -38,9 +38,11 @@ config ZMK_LED_CONFIG_LEFT_PRESENT
     default n
     help
       Advertised to the app in the wire's capability byte, so it shows only the
-      sides this keyboard actually has instead of assuming a layout. The LED's
-      anode rides the extender pad's power rail, so this should only be y when the
-      left half has an extender pad. The firmware builder sets it.
+      sides this keyboard actually has instead of assuming a layout. Set y when
+      the left half carries an LED extender board; the anode is fed from that
+      half's P0.24 (/POW) rail, which an ext trackpad's driver raises, or
+      torabo-ext-rail hogs high when there is no pad. The firmware builder sets
+      it.
 
 config ZMK_LED_CONFIG_RIGHT_PRESENT
     bool "An LED exists on the right half"

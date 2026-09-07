@@ -31,8 +31,10 @@
 #include <zephyr/types.h>
 
 /* ---- LED hardware ---------------------------------------------------------
- * Three cathode-driven channels on a common anode that rides the extender pad's
- * power rail. No PWM: brightness is not adjustable, only WHICH channels are on
+ * Three cathode-driven channels on a common anode fed from the extender's P0.24
+ * (/POW) rail — raised by an ext trackpad's driver, or by the torabo-ext-rail
+ * gpio-hog on a half without a pad.
+ * No PWM: brightness is not adjustable, only WHICH channels are on
  * and for HOW LONG. Two or more channels at once are time-multiplexed by the
  * renderer, so a mixed colour costs about the same current as a single one. */
 #define LED_CH_RED 0x01

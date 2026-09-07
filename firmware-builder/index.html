@@ -227,6 +227,11 @@ const SNIP = {
   // 拡張LED（ライブ設定）。Studio のLEDタブで編集する唯一のLED方式。
   ledLive:'torabo-led-live',                        // central: ルール表＋GATT＋両側の判断
   ledPeriph:'torabo-led-ext-periph',                // peripheral: 言われた色を出すだけ＋切断時の自力表示
+  // 拡張レール（P0.24 = /POW）を gpio-hog で上げっぱなしにする。LED のアノードはここから
+  // 給電されている。拡張パッドがある半身はパッドのドライバが power-gpios で上げるので不要
+  // （むしろ hog と所有権が衝突するので入れてはいけない）。パッドが無い半身＝拡張が
+  // エンコーダ or デバイス無しのときだけ、これを載せて LED を光らせる。
+  extRail:'torabo-ext-rail',
   // ライブフィード（キー/レイヤーを NOTIFY で push）。Torabo-Float オーバーレイ用。
   // central のみ（レイヤー状態とグローバルキー位置は central だけが知る）。
   liveFeed:'torabo-live-feed',
@@ -347,10 +352,16 @@ function buildModel(){
     P.push(r===1 ? SNIP.tpXspl1 : SNIP.tpXspl);              // reg=0 / reg=1 とも実装済み
   }
   else if (pd.ext==='encoder') P.push(SNIP.encX);
-  // 拡張LED（peripheral 側）: 表示器として動く。パッドの有無に関わらず点灯する
-  // （実機確認 2026-08-29。旧実装は「パッドがレールを上げないと光らない」前提だった）。
-  if (state.sides[periph].ext==='led')
+  // 拡張LED（peripheral 側）: 表示器として動く。
+  // アノードは拡張レール P0.24 (/POW) から給電される。拡張パッドがあればパッドの
+  // ドライバが power-gpios でそのレールを上げるので、そのまま光る（FFC を抜いていても
+  // 光るのはこのため）。パッドが無い＝拡張がエンコーダ／デバイス無しの半身では
+  // 誰もレールを上げないので torabo-ext-rail（gpio-hog）を足す（実機確認 2026-09-08）。
+  // ⚠ state.sides[x].ext は「拡張基盤」（none|fpc|led）、pd.ext は「拡張デバイス」。
+  if (state.sides[periph].ext==='led'){
     P.push(SNIP.ledPeriph);
+    if (pd.ext!=='pad') P.push(SNIP.extRail);
+  }
   // タイミング（デバウンス）の受け側。central の torabo-timing と対で常に入れる。
   // これが無いと、アプリで書いたデバウンス値が central の kscan にしか効かない。
   P.push(SNIP.timingSplit);
@@ -384,11 +395,19 @@ function buildModel(){
   // 拡張LED（torabo-led-live）。ルール表＋GATT で Studio から編集する。
   // central が「頭脳」なので、どちらか一方にでもLEDがあれば central に載せる
   // （左だけにLEDがある構成で載せ忘れると、左は誰にも制御されない置物になる）。
-  // 光る条件 = LEDあり基盤を選んだこと、それだけ。パッドの有無は関係ない
-  // （実機確認 2026-08-29）。「使う/使わない」チェックは廃止（LEDあり基盤を
-  // 選んで使わない構成に意味がないため。2026-09-02）。
+  // 光る条件 = LEDあり基盤を選んだこと ＋ その半身の拡張レール P0.24 (/POW) が
+  // 上がっていること。アノードはそのレールから給電されている。拡張パッドがあれば
+  // パッドのドライバが上げる（FFC を抜いていても光る＝実機確認 2026-08-29）。
+  // 無ければ下の torabo-ext-rail が hog で上げる（実機確認 2026-09-08）。
+  // 「使う/使わない」チェックは廃止（LEDあり基盤を選んで使わない構成に意味が
+  // ないため。2026-09-02）。
   const ledWorks = side => state.sides[side].ext==='led';
   if (ledWorks('left') || ledWorks('right')) C.push(SNIP.ledLive);
+  // 光らせるための電源は各半身が自分で用意する。central の拡張が LED 基盤で、かつ
+  // 拡張デバイスがパッドでないなら、レール P0.24 を誰も上げないので hog を足す
+  // （パッドがあるならパッドのドライバが上げる＝ hog は所有権が衝突するので入れない）。
+  // peripheral 側の同じ判断は上の P 側で済ませてある。
+  if (ledWorks(central) && cd.ext!=='pad') C.push(SNIP.extRail);
   // FW が自分を名乗る（Studio が実在するタブだけ出せるように）。常に入れる。
   C.push(SNIP.caps);
   // 独自設定を USB(Studio RPC) からも読み書きできるようにする。載っている機能の
@@ -453,7 +472,8 @@ function validate(model){
   if (state.features.macros) msgs.push({ k:'notice', t:'マクロ: keymap に &dmac 0〜19 の配置が必要です（詳細はREADME）。' });
   if (state.features.combos) msgs.push({ k:'notice', t:'コンボ: keymap に combos{} を書かないでください（詳細はREADME）。' });
 
-  // 拡張LED — パッドの有無に関わらず点灯する（実機確認 2026-08-29）。
+  // 拡張LED — アノードは拡張レール P0.24。パッドがあればパッドのドライバが、
+  // 無ければ torabo-ext-rail がそのレールを上げるので、どちらの構成でも点灯する。
   if (state.sides[central].ext==='led'){
     msgs.push({ k:'notice', t:'拡張LED: Studio の LED タブで編集します（詳細はREADME）。' });
   }
@@ -633,7 +653,8 @@ function genConf(model){
   if (state.features.layers && state.features.layersN>0) lines.push(`CONFIG_TORABO_RESERVED_LAYERS=${state.features.layersN}`);
   // 拡張LED: どちらの半分に「実際に光るLED」があるかを FW に教える。
   // FW はこれを capability として Studio に申告し、Studio は実在する側だけ出す。
-  // 光る条件 = LEDあり基盤 ＋「拡張LEDを使う」チェック（パッドの有無は関係ない）。
+  // 光る条件 = LEDあり基盤（電源レール P0.24 はパッドのドライバか torabo-ext-rail の
+  // どちらかが必ず上げるので、ここではパッドの有無を問わない）。
   const ledOn = side => state.sides[side].ext==='led';
   if (ledOn('left') || ledOn('right')){
     lines.push(`# 拡張LEDの実在（Studio はこれを見てタブと左右を出し分ける）`);

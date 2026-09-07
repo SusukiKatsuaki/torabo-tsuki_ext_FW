@@ -1,0 +1,41 @@
+/*
+ * torabo-ext-rail — 拡張基盤の電源レール P0.24 (/POW) を起動時に上げっぱなしにする。
+ *
+ * なぜ要るか:
+ *   拡張基盤の 3色LED は共通アノード駆動で、そのアノードは拡張系の電源レール
+ *   P0.24 (/POW) から給電されている。つまり P0.24 が High でないと、LED の
+ *   カソード側（P1.11 / P1.10 / P1.02）をいくら叩いても光らない。
+ *
+ *   拡張パッドを載せた半身では、パッドのドライバが
+ *       power-gpios = <&gpio0 24 (GPIO_ACTIVE_HIGH | NRF_GPIO_DRIVE_H1)>
+ *   で自分の電源としてこのレールを上げるので、ついでに LED も光る
+ *   （FFC を抜いていても光るのはこのため）。
+ *
+ *   ところが拡張が EC11 エンコーダ（input-encoder-ext。機械式なので P0.24 を
+ *   使わない）や「デバイスなし」の半身では、P0.24 を上げる者が誰も居ない
+ *   ＝ LED は暗いまま。実機で確認（2026-09-08、右central: 標準トラックボール
+ *   ＋拡張エンコーダ＋LED基盤 で LED が点かなかった）。
+ *   このスニペットはその穴を埋めるためだけに、gpio-hog でレールを上げる。
+ *
+ * ⚠ 拡張パッドと同じ半身に載せてはいけない:
+ *   パッドのドライバが power-gpios で同じ P0.24 を「自分のもの」として要求するため、
+ *   hog と所有権が衝突する（hog は起動時に pin を予約し、後から
+ *   gpio_pin_configure_dt() する側と食い合う）。パッドがある半身では
+ *   パッドのドライバがレールを上げるので、そもそも hog は不要。
+ *   firmware-builder は「拡張基盤=LED あり かつ 拡張デバイスがパッドでない」半身にだけ
+ *   これを出す。
+ *
+ * ドライブ強度はパッドのドライバと同じ H1（High drive '1'）に揃えてある。
+ */
+
+#include <zephyr/dt-bindings/gpio/gpio.h>
+#include <zephyr/dt-bindings/gpio/nordic-nrf-gpio.h>
+
+&gpio0 {
+    torabo_ext_rail_hog {
+        gpio-hog;
+        gpios = <24 (GPIO_ACTIVE_HIGH | NRF_GPIO_DRIVE_H1)>;
+        output-high;
+        line-name = "torabo-ext-rail";
+    };
+};

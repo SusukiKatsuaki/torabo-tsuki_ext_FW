@@ -1,0 +1,4 @@
+name: torabo-ext-rail
+append:
+  EXTRA_DTC_OVERLAY_FILE: torabo-ext-rail.overlay
+  EXTRA_CONF_FILE: torabo-ext-rail.conf
