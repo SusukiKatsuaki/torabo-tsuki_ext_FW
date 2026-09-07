@@ -9,7 +9,7 @@
  * used only until the BLE/NVS store overrides them.
  */
 
-#include "../../dts/input/ztc.dtsi"
+#include <input/ztc.dtsi> /* via the module dts_root include dir, same literal path for every snippet */
 
 &pointing_listener {
     /delete-node/ scroll_vertical;
