@@ -53,6 +53,10 @@ struct feat_entry {
     uint16_t caps;
 };
 
+/* Only ever called from the LED feature's own entry below, so it must carry the
+ * same guard: an LED-less build would otherwise compile it for nobody and warn
+ * about an unused static function. */
+#if IS_ENABLED(CONFIG_ZMK_LED_CONFIG)
 static uint16_t led_caps_bits(void) {
     uint16_t c = 0;
 #if IS_ENABLED(CONFIG_ZMK_LED_CONFIG_LEFT_PRESENT)
@@ -66,6 +70,7 @@ static uint16_t led_caps_bits(void) {
 #endif
     return c;
 }
+#endif
 
 static uint16_t timing_caps_bits(void) {
     uint16_t c = 0;
