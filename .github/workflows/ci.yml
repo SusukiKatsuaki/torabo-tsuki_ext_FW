@@ -71,6 +71,15 @@ jobs:
               torabo-trackpad-live-split torabo-led-live torabo-caps
               torabo-rpc-tunnel torabo-timing torabo-live-feed torabo-trackball
               torabo-macros torabo-combos torabo-reserved-layers
+            # Unquoted, and semicolon-separated if it ever carries more than one -D.
+            # DTS_EXTRA_CPPFLAGS is a CMake list: Zephyr hands cpp one element per
+            # argument, so spaces would make it a single argument whose first -D is the
+            # only one that takes effect. build.yaml writes the same value WITH double
+            # quotes because there the shell parses them; here the value arrives through
+            # the CMAKE_ARGS env var, where expansion does no quote removal -- quotes
+            # would reach cmake as literal characters. A ";" is safe unquoted: word
+            # splitting is on IFS only, and an expansion result is never re-parsed for
+            # control operators.
             cmake-args: -DDTS_EXTRA_CPPFLAGS=-DTORABO_RESERVED_LAYERS=10
 
           - name: peripheral

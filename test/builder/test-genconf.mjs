@@ -139,7 +139,10 @@ const wideHarness = new Function('CFG', `
   Object.assign(state.sides.left,  CFG.sides.left);
   Object.assign(state.sides.right, CFG.sides.right);
   const model = buildModel();
-  return { conf: genConf(model), msgs: validate(model), est: tunnelBlobEstimate() };
+  return {
+    conf: genConf(model), msgs: validate(model), est: tunnelBlobEstimate(),
+    build: genBuildYaml(model),
+  };
 `);
 
 // FW 側の式（テスト内で独立に持つ = index.html の写し間違いを検出するため）。
@@ -213,6 +216,47 @@ blobCase('d) パッド4台・トラックパッド ライブ設定OFF -> 出な�
   sides: { left: { std:'pad', ext:'led', extDev:'pad' }, right: { std:'pad', ext:'led', extDev:'pad' } },
   features: { trackball:true, macros:true, combos:true, layers:true, layersN:10, trackpadlive:false, liveFeed:true },
 });
+
+// ---------------------------------------------------------------------------
+// cmake-args is a CMake LIST, not a command line
+//
+// DTS_EXTRA_CPPFLAGS reaches the DTS preprocessor through
+// zephyr/cmake/modules/dts.cmake, which splices it one element per cpp argument.
+// Joined with spaces the whole value is a SINGLE argument, so only the first -D
+// takes effect and the rest land inside its value -- a build that succeeds and
+// quietly yields the wrong devicetree. So the SEPARATOR is asserted here, not
+// just the presence of the flag. The double quotes must stay: the value reaches
+// cmake through a shell, which is what strips them.
+// ---------------------------------------------------------------------------
+const CMAKE_ARGS_SIDES = {
+  left:  { std: 'encoder', ext: 'none', extDev: 'none' },
+  right: { std: 'ball',    ext: 'none', extDev: 'none' },
+};
+{
+  console.log(`\n== builder case: cmake-args is a ;-separated CMake list ==`);
+  const out = wideHarness({
+    central: 'right', sides: CMAKE_ARGS_SIDES,
+    features: { trackball:true, macros:true, combos:true, layers:true, layersN:10, trackpadlive:false, liveFeed:true },
+  });
+  const lines = out.build.split('\n').map(l => l.trim()).filter(l => l.startsWith('cmake-args:'));
+  ok(lines.length > 0, 'build.yaml carries a cmake-args line');
+  for (const line of lines) {
+    const m = /^cmake-args: -DDTS_EXTRA_CPPFLAGS="([^"]*)"$/.exec(line);
+    ok(m !== null, `cmake-args is -DDTS_EXTRA_CPPFLAGS="..." (got ${JSON.stringify(line)})`);
+    const value = m ? m[1] : '';
+    const parts = value.split(';');
+    ok(!value.includes(' '), `;-separated, no spaces (got ${JSON.stringify(value)})`);
+    ok(parts.every(x => x.startsWith('-D')), `every element is its own -D (got ${JSON.stringify(parts)})`);
+    ok(parts.includes('-DTORABO_RESERVED_LAYERS=10'), 'the reserved-layer count is its own element');
+  }
+
+  // Nothing to declare -> no cmake-args line at all, rather than an empty one.
+  const bare = wideHarness({
+    central: 'right', sides: CMAKE_ARGS_SIDES,
+    features: { trackball:true, macros:true, combos:true, layers:false, layersN:0, trackpadlive:false, liveFeed:true },
+  });
+  ok(!bare.build.includes('cmake-args:'), 'no flags -> no cmake-args line');
+}
 
 console.log(`\n---------------------------------------------`);
 console.log(`passed: ${passed}   failed: ${failed}`);

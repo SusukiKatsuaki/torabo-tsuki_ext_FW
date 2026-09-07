@@ -494,8 +494,16 @@ function entry(side, role, model){
   // 予約レイヤーの枚数は DTS の前処理マクロで渡す。Zephyr は devicetree を Kconfig
   // より先に処理し DTS に autoconf.h を渡さないので、conf の CONFIG_* は overlay から
   // 見えない（見えないまま #if を書いていたので、以前は0枚＝Studio の「+」が無効だった）。
-  if (snips.includes(SNIP.fLayers))
-    s += `\n    cmake-args: -DDTS_EXTRA_CPPFLAGS="-DTORABO_RESERVED_LAYERS=${state.features.layersN}"`;
+  // 区切りは空白ではなく **セミコロン**。DTS_EXTRA_CPPFLAGS は CMake の「リスト」で、
+  // zephyr/cmake/modules/dts.cmake が zephyr_dt_preprocess(... EXTRA_CPPFLAGS
+  // ${DTS_EXTRA_CPPFLAGS}) と展開し、1要素が cpp の引数1個になる。空白で繋ぐと全体が
+  // 1要素＝引数1個になり、先頭の -D しか効かない（TORABO_RESERVED_LAYERS の値が
+  // 「10 -DFOO=1 ...」のようになる）。二重引用符は残すこと: build.yaml の値はシェル
+  // 経由で cmake に渡るので、外すとセミコロンがコマンド区切りとして食われる。
+  const flags = [];
+  if (snips.includes(SNIP.fLayers)) flags.push(`-DTORABO_RESERVED_LAYERS=${state.features.layersN}`);
+  if (flags.length)
+    s += `\n    cmake-args: -DDTS_EXTRA_CPPFLAGS="${flags.join(';')}"`;
   s += `\n    artifact-name: ${SHIELD(side)}_${role}`;
   return s;
 }
