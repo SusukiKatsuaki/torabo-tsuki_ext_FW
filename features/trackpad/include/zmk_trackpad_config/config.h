@@ -49,8 +49,16 @@ extern "C" {
 /* Up to 4 pads (left/right each optionally ball+pad); see DESIGN-trackpad §2. */
 #define TP_MAX_DEVICES 4
 
-/* Devices exposed by default (in wire order): left pad (id 0) + right ext pad
- * (id 1). The app shows one dropdown entry per exposed device. */
+/* Devices exposed by a LEGACY build — one that declares no device identity at
+ * all (every CONFIG_ZMK_TRACKPAD_CONFIG_DEV<n>_META is 0, where 0 still means
+ * "unknown", not "absent"): left pad (id 0) + right ext pad (id 1), in wire
+ * order. The app shows one dropdown entry per exposed device.
+ *
+ * A build that DOES declare identities exposes exactly the declared slots
+ * instead: device_count = the number of non-zero metas, compacted into
+ * consecutive wire slots in ascending device_id order while each entry keeps
+ * its own device_id. A single-pad build therefore reports one device, not two
+ * with a phantom the app can never make move. */
 #define TP_DEFAULT_DEVICE_COUNT 2
 
 /* Stable device ids (DESIGN-trackpad §2; must match tpConfig.ts TpDeviceId).

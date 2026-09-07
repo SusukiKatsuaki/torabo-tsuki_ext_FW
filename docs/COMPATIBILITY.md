@@ -348,6 +348,20 @@ Write の上限 244B（ATT_MTU 247−3）を超える。GATT WRITE は `torabo_c
 依存部）。超える device_count の WRITE は拒否 — 恒久 READ エラー状態を予防する
 挙動変更（3-4デバイス構成での実利用有無は要確認、PLAN §フェーズ5）。
 
+**`device_count` の契約**: `CONFIG_ZMK_TRACKPAD_CONFIG_DEV<n>_META` のいずれかが
+非 0 のビルドでは `device_count` = **非 0 meta の個数**。宣言されたスロットだけを
+`device_id` 昇順に詰めて連続スロットへ出す（各エントリは自分の `device_id` を保持。
+central が左のビルドは id 1 の 1 台だけを出す）。1 つも宣言が無いビルドでは meta 0 は
+「不明」であって「不在」ではないため従来どおり `TP_DEFAULT_DEVICE_COUNT` = 2（id 0/1）。
+WRITE 適用時、宣言のあるビルドは wire 側デバイスを `device_id` で宣言スロットへ対応づけ、
+未宣言 id は捨て、wire に無い宣言済みデバイスは既定値のまま（旧 FW が保存した 2 台の
+blob を再起動時に読み直しても幽霊デバイスが復活しない）。宣言の無いビルドは従来どおり
+wire の順序と台数に従う。実装 = `declared_ids()`
+（`features/trackpad/src/config_state.c:175`）/ `slot_for_wire_dev()`（同 `:191`）/
+`fill_defaults()`（同 `:204`）、適用側は同 `:379-390` と `:432-442`。
+テスト: `test/wire/test_trackpad_decl.c`（`stubs/torabo_test_config_tp_dev0|tp_dev1|tp_legacy.h`
+の 3 バイナリ。meta はコンパイル時定数のため caps のフェーズ9 fixture と同じ流儀）。
+
 ### timing (tmg) — v1、96B 固定、magicなし
 
 | 定数 | 値 | file:line |

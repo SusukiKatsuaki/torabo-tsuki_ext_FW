@@ -157,15 +157,82 @@ static void fill_device_defaults(struct tp_device_cfg *dev, uint8_t device_id) {
     }
 }
 
+/* ---- which devices this BUILD actually has -------------------------------
+ *
+ * A meta byte of 0 means two different things depending on the build:
+ *   - if SOME device declares a non-zero meta, the build has adopted the
+ *     identity Kconfigs, so a 0 there means "this slot is not populated";
+ *   - if NO device declares one, the build predates them (or the conf simply
+ *     never set them), so 0 means "unknown identity", not "absent" — and the
+ *     historical two-device default is the only safe answer.
+ *
+ * Collect the declared ids in ascending id order. Returns how many there are;
+ * 0 == the legacy build above. The ids are NOT the slot indices: a build whose
+ * central is the left half declares only id 1, and that single pad is then
+ * COMPACTED into wire slot 0 while keeping device_id 1, so the app sees exactly
+ * one device instead of a phantom "device 1" it can never make move.
+ */
+static uint8_t declared_ids(uint8_t ids[TP_MAX_DEVICES]) {
+    uint8_t n = 0;
+    for (uint8_t d = 0; d < TP_MAX_DEVICES; d++) {
+        if (meta_for(d) != 0) {
+            ids[n++] = d;
+        }
+    }
+    return n;
+}
+
+/* Snapshot slot a wire device lands in, or -1 to drop it.
+ *   declared == 0 (legacy build): wire order IS the slot order, as before.
+ *   declared  > 0: the snapshot is the DECLARED set, so the device_id decides
+ *                  the slot and an id this build does not have is dropped.
+ * The drop is what stops a blob saved by today's firmware — which always wrote
+ * two devices — from resurrecting the phantom after a reboot. */
+static int slot_for_wire_dev(uint8_t declared, const uint8_t ids[TP_MAX_DEVICES],
+                             uint8_t wire_index, uint8_t dev_id) {
+    if (declared == 0) {
+        return (wire_index < TP_MAX_DEVICES) ? (int)wire_index : -1;
+    }
+    for (uint8_t i = 0; i < declared; i++) {
+        if (ids[i] == dev_id) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
 static void fill_defaults(struct tp_snapshot *s) {
     memset(s, 0, sizeof(*s));
     s->has_gestures = true; /* we always support/expose the gesture section */
-    /* Expose two devices (wire order): left pad (id 0) + right extender pad (id 1). */
-    s->device_count = TP_DEFAULT_DEVICE_COUNT;
-    fill_device_defaults(&s->devices[0], TP_DEVICE_LEFT_PAD);
-    fill_device_defaults(&s->devices[1], TP_DEVICE_RIGHT_EXT_PAD);
-    for (int d = TP_DEFAULT_DEVICE_COUNT; d < TP_MAX_DEVICES; d++) {
-        fill_device_defaults(&s->devices[d], (uint8_t)d);
+
+    uint8_t ids[TP_MAX_DEVICES] = {0};
+    uint8_t declared = declared_ids(ids);
+    if (declared == 0) {
+        /* Legacy build (no identity declared at all): expose two devices in the
+         * historical wire order — left pad (id 0) + right extender pad (id 1). */
+        s->device_count = TP_DEFAULT_DEVICE_COUNT;
+        fill_device_defaults(&s->devices[0], TP_DEVICE_LEFT_PAD);
+        fill_device_defaults(&s->devices[1], TP_DEVICE_RIGHT_EXT_PAD);
+        for (int d = TP_DEFAULT_DEVICE_COUNT; d < TP_MAX_DEVICES; d++) {
+            fill_device_defaults(&s->devices[d], (uint8_t)d);
+        }
+        return;
+    }
+
+    /* Only the declared slots are exposed, compacted into consecutive wire
+     * slots but keeping their own device_id (runtime lookups are all by id —
+     * tp_axis_for()/tp_gestures_for()/tp_coast_for() — so compaction is free). */
+    s->device_count = declared;
+    for (uint8_t i = 0; i < declared; i++) {
+        fill_device_defaults(&s->devices[i], ids[i]);
+    }
+    /* The slots past device_count are never encoded or looked up, but keep them
+     * at safe defaults with the ids nobody declared, so all four stay distinct. */
+    uint8_t i = declared;
+    for (uint8_t d = 0; d < TP_MAX_DEVICES && i < TP_MAX_DEVICES; d++) {
+        if (meta_for(d) == 0) {
+            fill_device_defaults(&s->devices[i++], d);
+        }
     }
 }
 
@@ -308,21 +375,31 @@ static int apply_v2_v3(const uint8_t *buf, uint16_t len, uint8_t device_count, u
 
     struct tp_snapshot *sh = &apply_shadow; /* static: too big for the RX stack */
     fill_defaults(sh); /* unspecified devices/layers keep safe defaults */
-    sh->device_count = device_count;
+    uint8_t ids[TP_MAX_DEVICES] = {0};
+    uint8_t declared = declared_ids(ids);
+    if (declared == 0) {
+        sh->device_count = device_count; /* legacy: the wire decides */
+    }                                    /* else fill_defaults() already set it */
+    const uint32_t layer_stride = TP_WIRE_AXIS * 2u + (has_gest ? TP_WIRE_GEST : 0u);
 
     uint32_t o = TP_WIRE_HDR;
     for (uint8_t d = 0; d < device_count; d++) {
         uint8_t dev_id = buf[o];
+        int slot = slot_for_wire_dev(declared, ids, d, dev_id);
+        if (slot < 0) {
+            o += dev_hdr + (uint32_t)layer_count * layer_stride; /* not ours: drop */
+            continue;
+        }
         /* rebaseline this device's layers to defaults for its (possibly new) id,
          * so layers beyond layer_count stay safe. Do it BEFORE decoding coast so
          * the decoded values are not overwritten by the defaults. */
-        fill_device_defaults(&sh->devices[d], dev_id);
+        fill_device_defaults(&sh->devices[slot], dev_id);
         if (has_coast) {
-            decode_coast(&buf[o + 2], &sh->devices[d].coast);
+            decode_coast(&buf[o + 2], &sh->devices[slot].coast);
         }
         o += dev_hdr;
         for (uint8_t i = 0; i < layer_count; i++) {
-            struct tp_layer_cfg *l = &sh->devices[d].layers[i];
+            struct tp_layer_cfg *l = &sh->devices[slot].layers[i];
             decode_axis_v2(&buf[o], &l->x);
             decode_axis_v2(&buf[o + TP_WIRE_AXIS], &l->y);
             o += TP_WIRE_AXIS * 2u;
@@ -337,8 +414,8 @@ static int apply_v2_v3(const uint8_t *buf, uint16_t len, uint8_t device_count, u
     }
 
     publish(sh);
-    LOG_INF("tp config applied v%d (live): %u dev, %u layer, gestures=%d", has_coast ? 3 : 2,
-            device_count, layer_count, (int)has_gest);
+    LOG_INF("tp config applied v%d (live): %u dev (wire %u), %u layer, gestures=%d",
+            has_coast ? 3 : 2, sh->device_count, device_count, layer_count, (int)has_gest);
     return 0;
 }
 
@@ -351,15 +428,24 @@ static int apply_v1(const uint8_t *buf, uint16_t len, uint8_t device_count, uint
 
     struct tp_snapshot *sh = &apply_shadow; /* static: too big for the RX stack */
     fill_defaults(sh);
-    sh->device_count = device_count;
+    uint8_t ids[TP_MAX_DEVICES] = {0};
+    uint8_t declared = declared_ids(ids);
+    if (declared == 0) {
+        sh->device_count = device_count; /* legacy: the wire decides */
+    }                                    /* else fill_defaults() already set it */
 
     uint32_t o = TP_WIRE_HDR;
     for (uint8_t d = 0; d < device_count; d++) {
         uint8_t dev_id = buf[o];
+        int slot = slot_for_wire_dev(declared, ids, d, dev_id);
+        if (slot < 0) {
+            o += TP_WIRE_DEV_HDR + (uint32_t)layer_count * TP_WIRE_LAYER_V1; /* not ours */
+            continue;
+        }
         o += TP_WIRE_DEV_HDR;
-        fill_device_defaults(&sh->devices[d], dev_id);
+        fill_device_defaults(&sh->devices[slot], dev_id);
         for (uint8_t i = 0; i < layer_count; i++) {
-            struct tp_layer_cfg *l = &sh->devices[d].layers[i];
+            struct tp_layer_cfg *l = &sh->devices[slot].layers[i];
             decode_axis_v1(&buf[o], &l->x);
             decode_axis_v1(&buf[o + TP_WIRE_AXIS_V1], &l->y);
             o += TP_WIRE_LAYER_V1;
@@ -368,7 +454,8 @@ static int apply_v1(const uint8_t *buf, uint16_t len, uint8_t device_count, uint
     }
 
     publish(sh);
-    LOG_INF("tp config applied v1->v2 upgrade (live): %u dev, %u layer", device_count, layer_count);
+    LOG_INF("tp config applied v1->v2 upgrade (live): %u dev (wire %u), %u layer", sh->device_count,
+            device_count, layer_count);
     return 0;
 }
 

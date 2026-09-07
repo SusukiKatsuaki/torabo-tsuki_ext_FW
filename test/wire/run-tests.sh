@@ -190,6 +190,30 @@ if ! "${decl2_bin}"; then
     rc=1
 fi
 
+# ---- the trackpad device-declaration fixtures -------------------------------
+# CONFIG_ZMK_TRACKPAD_CONFIG_DEV<n>_META decides how many devices the store
+# exposes (device_count = the number of declared metas; 2 only when NOTHING is
+# declared), and it is compile-time — so, exactly like the caps phase 9
+# fixtures above, each pattern needs its own binary. The baseline
+# torabo_test_config.h declares two pads, which is what the main wire_tests_l*
+# goldens are pinned to; these three add the single-pad and legacy builds.
+for fx in tp_dev0 tp_dev1 tp_legacy; do
+    tp_bin="${BUILD_DIR}/wire_tests_${fx}"
+    echo
+    echo "============================================================="
+    echo ">>> building the trackpad declaration fixture: ${fx}"
+    echo "============================================================="
+    "${CC}" "${CFLAGS[@]}" "-DZMK_KEYMAP_LAYERS_LEN=10" \
+        -include "${HERE}/stubs/torabo_test_config_${fx}.h" \
+        "${INCLUDES[@]}" \
+        "${MODULE_DIR}/features/trackpad/src/config_state.c" \
+        "${HERE}/main_tp.c" "${HERE}/test_trackpad_decl.c" \
+        -o "${tp_bin}"
+    if ! "${tp_bin}"; then
+        rc=1
+    fi
+done
+
 # ---- optional: replay a REAL local backup (never committed, never in CI) -----
 if [ -n "${TORABO_BACKUP_JSON:-}" ]; then
     echo
