@@ -108,7 +108,14 @@
 
     <div class="card">
       <h2>ハードウェア構成（各サイド）</h2>
-      <div class="hint">各サイド = 標準モジュール 1つ ＋（拡張基盤を付ければ）拡張モジュール 1つ。標準モジュールは1デバイス排他（ボール/パッド/エンコーダは同じピンを奪い合う）。エンコーダは標準・拡張どちらにも可。トラックボールは標準モジュールのみ（拡張にSPIなし）。</div>
+      <div class="hint">各サイド = 標準モジュール 1つ ＋（拡張基盤を付ければ）拡張モジュール 1つ。標準モジュールは1デバイス排他（ボール/パッド/エンコーダ/4方向スイッチは同じピンを奪い合う）。エンコーダは標準・拡張どちらにも可。トラックボールと4方向スイッチは標準モジュールのみ（拡張FFCにSPIも4方向用のGPIOも出ていない）。</div>
+      <div class="field"><span>キーボードサイズ</span>
+        <select id="kbsize" title="キーボードサイズ（キー数）">
+          <option value="l">L（66キー）</option>
+          <option value="m">M（52キー）</option>
+          <option value="s">S（44キー）</option>
+        </select></div>
+      <div class="hint">予約レイヤーに何キーぶんの <code>&amp;trans</code> を並べるかがこれで決まる（4方向スイッチを選ぶと +5 キー）。keymap の1レイヤーのキー数と必ず一致させること。</div>
 
       <div class="sideblk" id="blk_left">
         <h3>左 (left) <span class="badge" id="role_left"></span></h3>
@@ -118,6 +125,7 @@
             <option value="ball">トラックボール</option>
             <option value="pad">ミニトラックパッド</option>
             <option value="encoder">ロータリーエンコーダ</option>
+            <option value="switch4">4方向スイッチ</option>
           </select></div>
         <div class="field"><span>拡張基盤</span>
           <select class="ext-sel" data-side="left" title="左 拡張基盤">
@@ -141,6 +149,7 @@
             <option value="ball">トラックボール</option>
             <option value="pad">ミニトラックパッド</option>
             <option value="encoder">ロータリーエンコーダ</option>
+            <option value="switch4">4方向スイッチ</option>
           </select></div>
         <div class="field"><span>拡張基盤</span>
           <select class="ext-sel" data-side="right" title="右 拡張基盤">
@@ -209,6 +218,17 @@ const SNIP = {
   lst:'input-listener', spl0:'input-split', rcv0:'input-split-listener',
   liveExt:'torabo-trackpad-live-ext', liveSplit:'torabo-trackpad-live-split',
   fTrackball:'torabo-trackball', fMacros:'torabo-macros', fCombos:'torabo-combos', fLayers:'torabo-reserved-layers',
+  // 4方向スイッチ（sekigon 公式 zmk-driver-kscan-4-direction-switch）。**ext_FW ではなく
+  // config リポジトリ側の snippet**（公式実装は GPL-3.0、ext_FW は MIT なので取り込まず
+  // そのまま使う）。標準コネクタの P0.19/18/16/20 を直読みし、kscan-composite で本来の
+  // マトリクス kscan0 の下に「row 5・5キー」を1行足す。
+  //   sw4       = スイッチが載っている半身。kscan1 ＋ composite ＋ レイアウト拡張。
+  //   sw4Layout = 載っていない方の半身。レイアウト／transform だけ 6 行に揃える
+  //               （公式の名前は -central だが実体は「相手側の半身」用で、4方向が central に
+  //                ある構成では peripheral に付く）。
+  // ⚠ 4方向スイッチだけは「配置の申告」に留まらない: 物理レイアウトのキー数が
+  //    L 66→71 / M 52→57 / S 44→49 に増えるので、keymap と予約レイヤーも同数にする。
+  sw4:'kscan-4-direction-switch', sw4Layout:'kscan-4-direction-switch-central',
   // エンコーダ（回転）: 実装済み。物理側 ＋（相手が peripheral なら）central 受け
   encS:'input-encoder',     encRecv:'input-encoder-recv',        // 標準FFC (A=P0.18/B=P0.16)
   encX:'input-encoder-ext', encXRecv:'input-encoder-ext-recv',   // 拡張FFC (A=P0.17/B=P0.21)
@@ -256,6 +276,7 @@ const MISSING_LABEL = {};
 const state = {
   central:'right',
   keyboardName:'torabo-tsuki',
+  keyboardSize:'l',
   features:{ trackball:true, macros:true, combos:true, layers:true, layersN:10, trackpadlive:false, liveFeed:true },
   sides:{
     left:  { std:'none', ext:'none', extDev:'none' },
@@ -279,6 +300,7 @@ function loadState(){
     if (!saved || typeof saved !== 'object') return;
     if (saved.central === 'left' || saved.central === 'right') state.central = saved.central;
     if (typeof saved.keyboardName === 'string') state.keyboardName = saved.keyboardName;
+    if (['s','m','l'].includes(saved.keyboardSize)) state.keyboardSize = saved.keyboardSize;
     if (saved.features && typeof saved.features === 'object')
       for (const k of Object.keys(state.features))
         if (k in saved.features) state.features[k] = saved.features[k];
@@ -294,6 +316,7 @@ function loadState(){
 function syncStaticControls(){
   document.getElementById('central').value = state.central;
   document.getElementById('kbname').value = state.keyboardName;
+  document.getElementById('kbsize').value = state.keyboardSize;
   document.getElementById('f_trackball').checked   = state.features.trackball;
   document.getElementById('f_macros').checked      = state.features.macros;
   document.getElementById('f_combos').checked      = state.features.combos;
@@ -307,6 +330,19 @@ function syncStaticControls(){
 // helpers
 // ===================================================================
 const isPointing = d => d==='ball' || d==='pad';
+// 物理レイアウトのキー数。torabo-tsuki の素のレイアウト（L=12/12/14/14/14 など）に、
+// 4方向スイッチを載せると row 5（5キー）が1行増える。予約レイヤーの &trans の数と
+// keymap の1レイヤーの数は、必ずこの数に一致していなければならない。
+const LAYOUT_KEYS = { s:44, m:52, l:66 };
+const SW4_EXTRA_KEYS = 5;
+// 4方向スイッチが載っている半身（'left'|'right'）。無ければ null。標準コネクタ専用。
+function switch4Side(){
+  for (const side of ['left','right']) if (state.sides[side].std==='switch4') return side;
+  return null;
+}
+function layoutKeyCount(){
+  return (LAYOUT_KEYS[state.keyboardSize] || LAYOUT_KEYS.l) + (switch4Side() ? SW4_EXTRA_KEYS : 0);
+}
 // 拡張FFCに載る実デバイス（拡張基盤が無ければ none 扱い）
 function sideDevices(side){
   const s = state.sides[side];
@@ -342,6 +378,12 @@ function buildModel(){
   //   後から来た reg=2 が購読されずボタンが一切届かない（実機確認 2026-09-06: 順を
   //   入れ替えただけで左のボタンが動いた）。snippet の順＝overlay の順＝DT ノード順＝
   //   GATT の発見順なので、ここで先に出すのが対処。
+  // 4方向スイッチ: 載っている半身は kscan を composite へ差し替える（＋レイアウト拡張）、
+  // 載っていない半身はレイアウト／transform だけ同じ 6 行に揃える。どちらも config リポ側の
+  // snippet で、ext_FW の snippet より先に置く（chosen zmk,kscan を触るので順序を固定する）。
+  const sw4 = switch4Side();
+  if (sw4 === periph)      P.push(SNIP.sw4);
+  else if (sw4 === central) P.push(SNIP.sw4Layout);
   if      (pd.std==='encoder') P.push(SNIP.encBtnSplit);
   else if (pd.ext==='encoder') P.push(SNIP.encBtnSplitExt);
   if      (pd.std==='ball')    P.push(SNIP.tb, SNIP.spl0);
@@ -368,6 +410,8 @@ function buildModel(){
 
   // ---- central ----
   const C = [SNIP.studio, SNIP.splitCentral];
+  if      (sw4 === central) C.push(SNIP.sw4);
+  else if (sw4 === periph)  C.push(SNIP.sw4Layout);
   if      (cd.std==='ball')    C.push(SNIP.tb, SNIP.lst);
   else if (cd.std==='pad')     C.push(SNIP.tpS, SNIP.lst);
   else if (cd.std==='encoder') C.push(SNIP.encS);            // central 自身のエンコーダはローカル
@@ -459,6 +503,21 @@ function validate(model){
     msgs.push({ k:'err', t:`エンコーダが ${encCount} 個選ばれています。現状は「キーボード全体で1個」まで（sensor_index 衝突のため未対応）。1個に減らしてください。` });
   }
 
+  // 4方向スイッチ（sekigon 公式モジュール）
+  {
+    const sw4Sides = ['left','right'].filter(sd => state.sides[sd].std==='switch4');
+    if (sw4Sides.length > 1){
+      msgs.push({ k:'err', t:'4方向スイッチが左右2個選ばれています。追加される行はマトリクスの row 5 ただ1行で、左右の5キーが同じ位置を奪い合うため、キーボード全体で1個までです。' });
+    } else if (sw4Sides.length === 1){
+      const sd = sw4Sides[0], oth = other(sd);
+      msgs.push({ k:'notice', t:`4方向スイッチ: ${sd==='left'?'左':'右'}の標準コネクタ（P0.19/18/16/20）を占有します。同じ半身にボール／パッド／エンコーダは載せられません。` });
+      msgs.push({ k:'notice', t:`4方向スイッチ: keymap の1レイヤーは ${layoutKeyCount()} キー（素の ${LAYOUT_KEYS[state.keyboardSize]} キー ＋ 末尾に5キーの行）になります。${oth==='left'?'左':'右'}側には kscan-4-direction-switch-central（レイアウトだけ揃える snippet）が入ります。` });
+      msgs.push({ k:'notice', t:'4方向スイッチ: config リポジトリ側に snippets/kscan-4-direction-switch/ と snippets/kscan-4-direction-switch-central/ ＋ west.yml のドライバ指定が必要です（sekigon 公式。ext_FW には同梱しません）。' });
+    } else if (state.keyboardSize !== 'l'){
+      msgs.push({ k:'notice', t:`キーボードサイズ ${state.keyboardSize.toUpperCase()}: keymap の1レイヤーは ${layoutKeyCount()} キーです。予約レイヤーにも同数を出しています。` });
+    }
+  }
+
   // デバイス名
   const kbname=(state.keyboardName||'').trim();
   if (!kbname){ msgs.push({ k:'err', t:'デバイス名が空です。名前を入力してください（空だと既定名でビルドされます）。' }); }
@@ -521,7 +580,13 @@ function entry(side, role, model){
   // 「10 -DFOO=1 ...」のようになる）。二重引用符は残すこと: build.yaml の値はシェル
   // 経由で cmake に渡るので、外すとセミコロンがコマンド区切りとして食われる。
   const flags = [];
-  if (snips.includes(SNIP.fLayers)) flags.push(`-DTORABO_RESERVED_LAYERS=${state.features.layersN}`);
+  if (snips.includes(SNIP.fLayers)){
+    flags.push(`-DTORABO_RESERVED_LAYERS=${state.features.layersN}`);
+    // 予約レイヤー1枚のキー数。サイズ（S/M/L）と4方向スイッチの有無で決まる。既定の 66 以外を
+    // 黙って 66 のまま焼くと、レイヤーごとに bindings の数が食い違ったまま**ビルドは通り**、
+    // 実機でキーがずれる形で表面化するので、常に明示する（snippet 側は未知の値を #error にする）。
+    flags.push(`-DTORABO_RL_KEYS=${layoutKeyCount()}`);
+  }
   if (flags.length)
     s += `\n    cmake-args: -DDTS_EXTRA_CPPFLAGS="${flags.join(';')}"`;
   s += `\n    artifact-name: ${SHIELD(side)}_${role}`;
@@ -666,8 +731,8 @@ function genConf(model){
   // 再設計した後、同日中に再々設計——「4スロットにそれぞれ何が載っているかを1行で持てば済む」
   // という指摘の通り、機能ごとにビットを分散させる複雑さをやめ、4つの物理コネクタ（左標準/
   // 左拡張/右標準/右拡張）それぞれの中身を1個の Kconfig 整数で申告するだけにした。値は
-  // caps.h の enum torabo_caps_slot: 0=未申告/1=ボール/2=パッド/3=4方向スイッチ（予約・
-  // builder 未対応）/4=高分解能ダイヤル/9=ロータリーエンコーダ（自作品なので離れた番号）/
+  // caps.h の enum torabo_caps_slot: 0=未申告/1=ボール/2=パッド/3=4方向スイッチ（sekigon
+  // 公式モジュール。標準コネクタ専用）/4=高分解能ダイヤル/9=ロータリーエンコーダ（自作品なので離れた番号）/
   // 15=なし。上の TP_META kind とは別物の番号体系なので、共有せず独立に定義する
   // （対応表が要るアプリは各自で持つ）。builder は配置を全て知っているので、
   // 4行を常に出力する——「なし」も明示的に申告し、0=未申告（宣言前の旧FWや本ブロック非対応の
@@ -708,6 +773,9 @@ function genWest(model){
   // 上流ドライバは INPUT_BTN_2 を出さないので、上流のままだと GST_HOLD（Studio の
   // 「長押し」割当）が無反応になる。ビルドは通ってしまうので気づきにくい。
   const usesPad = /input-trackpad/.test(joined);
+  // 4方向スイッチは sekigon 公式の kscan ドライバ（別モジュール）が要る。snippet は config
+  // リポジトリ側にあるが、compatible = "zmk,kscan-4-direction-switch" の実体はこちら。
+  const usesSw4 = joined.includes(SNIP.sw4);
   // トンネル(torabo-rpc-tunnel)は RPC subsystem を、タイミング(torabo-timing /
   // -split)は <zmk/torabo_timing.h> のフックを、それぞれ zmk 本体側に持つので、
   // 上流 v0.3 のままでは絶対にビルドできない（snippet が要求する CONFIG が存在しない）。
@@ -747,6 +815,11 @@ function genWest(model){
     '    #   press&hold -> INPUT_BTN_2 を出す改変入り fork（GPL-3.0 のまま）。',
     '    #   上流(sekigon-gonnoc/master)のままだと Studio の「長押し」割当が無反応。',
     '    - name: zmk-driver-iqs7211e','      remote: tak-2025','      revision: torabo-tsuki',
+  );
+  if (usesSw4) o.push(
+    '    # ↓ 4方向スイッチ（標準コネクタ）の kscan ドライバ（sekigon 公式・GPL-3.0）。',
+    '    #   snippet 本体（snippets/kscan-4-direction-switch/ と -central/）は config リポジトリ側に置く。',
+    '    - name: zmk-driver-kscan-4-direction-switch','      remote: sekigon-gonnoc',
   );
   if (usesModule) o.push(
     '    - name: torabo-tsuki_ext_FW','      remote: tak-2025','      revision: main',
@@ -815,6 +888,7 @@ function render(){
 // ===================================================================
 document.getElementById('central').addEventListener('change', e=>{ state.central=e.target.value; render(); });
 document.getElementById('kbname').addEventListener('input', e=>{ state.keyboardName=e.target.value; render(); });
+document.getElementById('kbsize').addEventListener('change', e=>{ state.keyboardSize=e.target.value; render(); });
 const bindF=(id,key)=>document.getElementById(id).addEventListener('change', e=>{ state.features[key]=e.target.checked; render(); });
 bindF('f_trackball','trackball'); bindF('f_macros','macros'); bindF('f_combos','combos'); bindF('f_layers','layers'); bindF('f_trackpadlive','trackpadlive'); bindF('f_livefeed','liveFeed');
 document.getElementById('f_layers_n').addEventListener('input', e=>{ state.features.layersN=parseInt(e.target.value||'0',10); render(); });

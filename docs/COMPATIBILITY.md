@@ -160,7 +160,7 @@ caps が有効な限り常に末尾に追加する。この行の caps ワード
 | 0 | 未申告（`TORABO_CAPS_SLOT_UNDECLARED`。Kconfig 未設定の既定値＝旧FW/未対応confと同じ） |
 | 1 | トラックボール（`TORABO_CAPS_SLOT_BALL`） |
 | 2 | ミニトラックパッド（`TORABO_CAPS_SLOT_PAD`） |
-| 3 | 4方向スイッチモジュール（`TORABO_CAPS_SLOT_SWITCH4`。予約。builder 未対応） |
+| 3 | 4方向スイッチモジュール（`TORABO_CAPS_SLOT_SWITCH4`。sekigon 公式 `kscan-4-direction-switch`。標準コネクタ専用。**唯一キーマトリクスを変える値**＝5キーの row 5 が増え、両半身のレイアウトと予約レイヤーのキー数が変わる。builder 対応 2026-09-19） |
 | 4 | 高分解能ダイヤル（`TORABO_CAPS_SLOT_DIAL`） |
 | 9 | ロータリーエンコーダ（`TORABO_CAPS_SLOT_ENCODER`。自作品なので離れた番号） |
 | 15 | なし（`TORABO_CAPS_SLOT_NONE`。builder の明示的な「空」申告。0=未申告とは区別される） |

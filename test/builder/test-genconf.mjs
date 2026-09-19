@@ -138,10 +138,12 @@ const wideHarness = new Function('CFG', `
   Object.assign(state.features, CFG.features);
   Object.assign(state.sides.left,  CFG.sides.left);
   Object.assign(state.sides.right, CFG.sides.right);
+  if (CFG.keyboardSize) state.keyboardSize = CFG.keyboardSize;
   const model = buildModel();
   return {
     conf: genConf(model), msgs: validate(model), est: tunnelBlobEstimate(),
-    build: genBuildYaml(model), sides: model.sides,
+    build: genBuildYaml(model), sides: model.sides, west: genWest(model),
+    keys: layoutKeyCount(),
   };
 `);
 
@@ -347,6 +349,108 @@ railCase('f) peripheral: LED board + ext pad -> NO rail', {
            right:{ std:'ball', ext:'none', extDev:'none' } },
   want: { left: false, right: false },
 });
+
+
+// ---------------------------------------------------------------------------
+// 4-direction switch (sekigon's official kscan-4-direction-switch module)
+//
+// The one module that is NOT purely descriptive: it takes a half's STANDARD
+// connector (P0.19/18/16/20) and adds a 5-key matrix row 5, so BOTH halves'
+// physical layouts grow (L 66 -> 71 / M 52 -> 57 / S 44 -> 49). The half that
+// has it gets the full `kscan-4-direction-switch` snippet (kscan1 + composite +
+// layout); the other half gets `kscan-4-direction-switch-central` (layout only
+// -- despite the upstream name it means "the other half", not "the central").
+//
+// Both snippets live in the CONFIG repo (sekigon's GPL-3.0 originals), not in
+// ext_FW (MIT) -- the builder only names them, and genWest() adds the driver.
+// ---------------------------------------------------------------------------
+const SW4_FEATURES = { trackball:true, macros:true, combos:true, layers:true, layersN:10, trackpadlive:false, liveFeed:true };
+const SW4 = 'kscan-4-direction-switch';
+const SW4_LAYOUT = 'kscan-4-direction-switch-central';
+const rlKeys = (build) => { const m = /-DTORABO_RL_KEYS=(\d+)/.exec(build); return m ? Number(m[1]) : undefined; };
+const confGet = (conf, key) => { const l = conf.split('\n').find(x => x.startsWith(key + '=')); return l ? l.slice(key.length + 1) : undefined; };
+
+// (a) the headline configuration: 4-direction on the LEFT peripheral, trackball
+//     on the RIGHT central. Left gets the driver snippet, right gets the
+//     layout-only one, and both entries carry RL_KEYS=71 (L + 5).
+{
+  console.log(`\n== 4-direction case: a) left periph switch4 + right central ball (L) ==`);
+  const out = wideHarness({
+    central: 'right',
+    sides: { left:  { std:'switch4', ext:'led',  extDev:'pad' },
+             right: { std:'ball',    ext:'none', extDev:'none' } },
+    features: SW4_FEATURES,
+  });
+  ok(out.sides.left.includes(SW4), `left: has ${SW4}`);
+  ok(!out.sides.left.includes(SW4_LAYOUT), `left: does NOT also have ${SW4_LAYOUT}`);
+  ok(out.sides.right.includes(SW4_LAYOUT), `right: has ${SW4_LAYOUT}`);
+  ok(!out.sides.right.includes(SW4), 'right: does NOT have the kscan snippet');
+  ok(out.sides.left.indexOf(SW4) < out.sides.left.indexOf('input-trackpad-ext-split'),
+     'left: the 4-direction snippet precedes the ext_FW input snippets');
+  eq(out.keys, 71, 'L + 4-direction = 71 keys');
+  eq(rlKeys(out.build), 71, 'build.yaml carries -DTORABO_RL_KEYS=71');
+  eq(confGet(out.conf, 'CONFIG_TORABO_SLOT_LEFT_STD'), '3', 'SLOT_LEFT_STD = 3 (TORABO_CAPS_SLOT_SWITCH4)');
+  eq(confGet(out.conf, 'CONFIG_TORABO_SLOT_RIGHT_STD'), '1', 'SLOT_RIGHT_STD = 1 (ball)');
+  ok(out.west.includes('- name: zmk-driver-kscan-4-direction-switch'), 'west.yml names the kscan driver');
+  ok(!out.msgs.some(m => m.k === 'err'), 'no error for a single 4-direction switch');
+}
+
+// (b) the mirror: 4-direction on the CENTRAL half. The *peripheral* is then the
+//     one getting the layout-only snippet, which the upstream name does not say.
+{
+  console.log(`\n== 4-direction case: b) switch4 on the central half ==`);
+  const out = wideHarness({
+    central: 'right',
+    sides: { left:  { std:'none',    ext:'none', extDev:'none' },
+             right: { std:'switch4', ext:'none', extDev:'none' } },
+    features: SW4_FEATURES,
+  });
+  ok(out.sides.right.includes(SW4), `right (central): has ${SW4}`);
+  ok(out.sides.left.includes(SW4_LAYOUT), `left (peripheral): has ${SW4_LAYOUT}`);
+  eq(confGet(out.conf, 'CONFIG_TORABO_SLOT_RIGHT_STD'), '3', 'SLOT_RIGHT_STD = 3');
+  eq(confGet(out.conf, 'CONFIG_TORABO_SLOT_LEFT_STD'), '15', 'SLOT_LEFT_STD = 15 (none)');
+}
+
+// (c) size drives the key count on its own -- an M board without a 4-direction
+//     switch must NOT keep emitting the old hard-coded 66.
+{
+  console.log(`\n== 4-direction case: c) size M / S without the switch ==`);
+  const mk = (keyboardSize, std) => wideHarness({
+    central: 'right', keyboardSize,
+    sides: { left: { std, ext:'none', extDev:'none' }, right: { std:'ball', ext:'none', extDev:'none' } },
+    features: SW4_FEATURES,
+  });
+  eq(rlKeys(mk('m','none').build), 52, 'M, no switch -> 52');
+  eq(rlKeys(mk('m','switch4').build), 57, 'M + switch -> 57');
+  eq(rlKeys(mk('s','none').build), 44, 'S, no switch -> 44');
+  eq(rlKeys(mk('s','switch4').build), 49, 'S + switch -> 49');
+  eq(rlKeys(mk('l','none').build), 66, 'L, no switch -> 66 (the historical default)');
+}
+
+// (d) two switches cannot coexist: there is exactly one matrix row 5.
+{
+  console.log(`\n== 4-direction case: d) one per keyboard ==`);
+  const out = wideHarness({
+    central: 'right',
+    sides: { left:  { std:'switch4', ext:'none', extDev:'none' },
+             right: { std:'switch4', ext:'none', extDev:'none' } },
+    features: SW4_FEATURES,
+  });
+  ok(out.msgs.some(m => m.k === 'err' && m.t.includes('4方向スイッチ')), 'two 4-direction switches -> error');
+}
+
+// (e) no switch anywhere -> neither snippet, and no driver line in west.yml.
+{
+  console.log(`\n== 4-direction case: e) absent -> nothing leaks in ==`);
+  const out = wideHarness({
+    central: 'right',
+    sides: { left: { std:'encoder', ext:'led', extDev:'pad' }, right: { std:'ball', ext:'led', extDev:'pad' } },
+    features: SW4_FEATURES,
+  });
+  ok(!out.sides.left.includes(SW4) && !out.sides.left.includes(SW4_LAYOUT), 'left: no 4-direction snippet');
+  ok(!out.sides.right.includes(SW4) && !out.sides.right.includes(SW4_LAYOUT), 'right: no 4-direction snippet');
+  ok(!out.west.includes('kscan-4-direction-switch'), 'west.yml says nothing about the kscan driver');
+}
 
 console.log(`\n---------------------------------------------`);
 console.log(`passed: ${passed}   failed: ${failed}`);

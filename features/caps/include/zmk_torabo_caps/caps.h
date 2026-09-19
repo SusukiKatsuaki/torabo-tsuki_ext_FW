@@ -148,8 +148,17 @@ enum torabo_caps_slot {
     TORABO_CAPS_SLOT_UNDECLARED = 0, /* nothing declared (pre-this-field fw) */
     TORABO_CAPS_SLOT_BALL = 1,       /* trackball */
     TORABO_CAPS_SLOT_PAD = 2,        /* mini trackpad */
-    TORABO_CAPS_SLOT_SWITCH4 = 3,    /* 4-way switch module (reserved; the
-                                      * builder does not offer it yet) */
+    TORABO_CAPS_SLOT_SWITCH4 = 3,    /* 4-way switch module: sekigon's official
+                                      * kscan-4-direction-switch, on a half's
+                                      * STANDARD connector (it takes the same
+                                      * P0.19/18/16/20 pins a ball or a pad
+                                      * would, so it is exclusive with them).
+                                      * Unlike every other slot value this one
+                                      * changes the key matrix: it adds a 5-key
+                                      * row 5, so BOTH halves' layouts grow and
+                                      * the reserved layers need the matching
+                                      * TORABO_RL_KEYS. Offered by the builder
+                                      * since 2026-09-19. */
     TORABO_CAPS_SLOT_DIAL = 4,       /* high-resolution dial */
     TORABO_CAPS_SLOT_ENCODER = 9,    /* rotary encoder (a self-made module, so
                                       * it sits away from the others) */

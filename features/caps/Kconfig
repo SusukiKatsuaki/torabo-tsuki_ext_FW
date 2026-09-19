@@ -70,8 +70,9 @@ config TORABO_SLOT_LEFT_STD
       (the default; also what every conf that never sets this reports, so an
       old build and a build that genuinely doesn't know look the same — both
       fall back to Studio's existing process-of-elimination guess). 1 = a
-      trackball, 2 = a mini-trackpad, 3 = a 4-way switch module (reserved; the
-      builder does not offer it yet), 4 = a high-resolution dial, 9 = a rotary
+      trackball, 2 = a mini-trackpad, 3 = a 4-way switch module (sekigon's
+      official kscan-4-direction-switch; standard connector only, and it grows
+      the key matrix by a 5-key row on BOTH halves), 4 = a high-resolution dial, 9 = a rotary
       encoder (a self-made module, hence the gap), 15 = explicitly nothing
       here. These numbers are independent of the trackpad TP_META kind
       numbering; an app that needs both keeps its own mapping table. Set by the

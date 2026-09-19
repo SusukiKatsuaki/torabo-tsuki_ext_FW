@@ -1,7 +1,8 @@
 # torabo-tsuki Hardware-Configuration Pattern Space — Firmware-Builder Spec
 
 > 作成: 2026-07-11（Fable モデルで全空間を整理 → Opus レビュー済み）／
-> 更新: 2026-08-29（§5 のバックログ4件がすべて実装済みになったため、`*` = MISSING 表記を解消）。
+> 更新: 2026-08-29（§5 のバックログ4件がすべて実装済みになったため、`*` = MISSING 表記を解消）／
+> 2026-09-19（§6 に 4方向スイッチを追加。§1〜§5 の 144 構成の外側の 5 個目の標準モジュール）。
 > ビルダー UI のバリデーション＋buildability ロジックの **実装 source-of-truth**。
 >
 > **現状: 144 構成すべてが BUILDABLE-NOW です。** 以下の表に残る `MISSING` / `*` 付きトークン・
@@ -51,7 +52,8 @@ Authoritative enumeration of every valid hardware configuration for the torabo-t
 
 ```
 Side = {
-  standardDevice : none | ball | pad | encoder        // standard FFC: P0.18/P0.16, IRQ/MOTION P0.20, PUSH P0.19 (encoder button lands here), POW P0.08
+  standardDevice : none | ball | pad | encoder | switch4  // standard FFC: P0.18/P0.16, IRQ/MOTION P0.20, PUSH P0.19 (encoder button lands here), POW P0.08
+                                                      // switch4 = 4-direction switch; see §6 (it changes the key matrix, so it sits outside the 144-pattern space below)
   extenderType   : none | fpc | fpc-led               // extension FFC add-on board
   extensionDevice: none | pad | encoder               // extension FFC: P0.17/P0.21, MOTION P0.29 (encoder button lands here), RDY/CS P0.31, POW P0.24
 }
@@ -66,6 +68,7 @@ Side = {
 5. `extenderType = fpc-led` adds the LED snippets (docs/SNIPPETS.md §3/§4): the central gets `torabo-led-live` (rule table + GATT, drives both sides), and a peripheral with `extenderType = fpc-led` additionally gets `torabo-led-ext-periph` (receives (color, pattern) from the central over split). The legacy fixed-behaviour `torabo-status-led-ext` was removed in favour of this one path.
 5a. **The LED needs its rail raised.** The LED array's common anode is fed from that half's extension power rail **P0.24 (/POW)**. A half with `extensionDevice = pad` gets it for free — the pad's driver claims the same pin as its `power-gpios` (which is why such a half lights even with the FFC unplugged, verified 2026-08-29). A half with `extensionDevice ∈ {encoder, none}` has nobody raising it, and its LED stays dark (verified 2026-09-08). So: **`extenderType = fpc-led` AND `extensionDevice ≠ pad` ⇒ that half also gets `torabo-ext-rail`** (a gpio-hog on P0.24). Conversely it must **never** be emitted for a half with `extensionDevice = pad` — the hog and the pad driver would both claim the pin. This is per-half, on the central and on the peripheral alike.
 6. Encoder is allowed on BOTH connectors (confirmed decision). It uses only GPIO (no POW rail) — which is exactly why an LED on the same half needs `torabo-ext-rail` (rule 5a).
+7〜10. **4方向スイッチ（`standardDevice = switch4`）の制約は §6.3 にまとめてある。** 標準コネクタ専用・キーボード全体で1個・両半身のレイアウトが同時に変わる・keymap と予約レイヤーのキー数を合わせる、の4点。§1.3 以降の列挙（144 構成）は `switch4` を含まない。
 
 ### 1.3 Enumeration of valid per-side states
 
@@ -385,3 +388,79 @@ Notes:
 `torabo-timing` を、peripheral 行に `torabo-timing-split` を必ず出力します。後ろ2つ
 （トンネル・タイミング）は **zmk 本体を `tak-2025/zmk` の `dev` に差し替えること**が前提で、
 `genWest()` はこれを検出して `config/west.yml` の zmk 置き換えを出力します。
+
+---
+
+## 6. 4方向スイッチ（`kscan-4-direction-switch`、2026-09-19 追加）
+
+> §1〜§5 の 144 構成の外側にある **5 個目の標準モジュール**。他の全モジュールと違い、
+> これだけは「どこに何が載っているかの申告」に留まらず **キーマトリクスそのものを増やす**ので、
+> 別建てで記述する。
+
+### 6.1 何者か
+
+sekigon 公式の [`zmk-driver-kscan-4-direction-switch`](https://github.com/sekigon-gonnoc/zmk-driver-kscan-4-direction-switch)
+を使う、上下左右＋押し込みの 5 接点モジュール。**snippet の実体は config リポジトリ側**
+（`snippets/kscan-4-direction-switch/` と `snippets/kscan-4-direction-switch-central/`）にあり、
+ext_FW には持ち込まない — 公式実装は GPL-3.0、ext_FW は MIT のため。ビルダーは
+`build.yaml` にその名前を書き、`config/west.yml` にドライバ project を出すだけ。
+
+### 6.2 配線とマトリクス
+
+```
+standardDevice = switch4    // 標準FFC: UP P0.19 / DOWN P0.18 / RIGHT P0.16 / PUSH P0.20
+                            // （LEFT は UP+DOWN の同時押し = 2本の組み合わせ）
+```
+
+`kscan-composite` が本来のマトリクス `kscan0` の下に **row 5（5キー）を1行** 足す。
+結果、物理レイアウトのキー数が両半身で増える:
+
+| サイズ | 素のキー数 | ＋4方向スイッチ |
+|---|---|---|
+| L | 66 (12/12/14/14/14) | **71** (＋5) |
+| M | 52 (12/12/14/14) | **57** (＋5) |
+| S | 44 (10/10/12/12) | **49** (＋5) |
+
+`TORABO_TSUKI_LP_MATRIX_COL_OFFSET`（左=0 / 右=7、各 shield の overlay が定義）で
+composite の `col-offset` が決まるため、**左右どちらの標準コネクタにも置ける**。
+この col-offset マクロ化と「専用 physical_layout を廃止して素のレイアウトを条件付きで伸ばす」
+リファクタは、上流 `sekigon-gonnoc/zmk-keyboard-torabo-tsuki-lp` の `feat/input-hires-dial`
+ブランチ（`46ea7ca3`）から 4方向に関わる範囲だけ取り込んだもの。
+
+### 6.3 Validation rules（§1.2 への追加）
+
+7. **4方向スイッチは標準コネクタ専用。** 拡張FFCには 4 本ぶんの GPIO が出ていないので
+   `extensionDevice` には現れない。同じ半身の `standardDevice` はどのみち排他なので、
+   ボール／パッド／エンコーダとは自動的に両立しない（ルール1 と同じ理屈）。
+8. **キーボード全体で 1 個まで。** 増える行は row 5 ただ 1 行で、左右の 5 キーが同じ
+   position を奪い合うため。2 個選ぶとビルダーは err を出す。
+9. **両半身のレイアウトが同時に変わる。** スイッチが載っていない方の半身にも
+   `kscan-4-direction-switch-central`（＝レイアウト／transform だけを 6 行に揃える
+   snippet。上流の名前は `-central` だが、実体は「**相手側の半身**」用で、4方向が central に
+   ある構成では peripheral 側に付く）を必ず出す。
+10. **keymap と予約レイヤーのキー数を合わせること。** `keymap.keymap` の 1 レイヤーは
+   §6.2 の表のキー数にする。予約レイヤー（`torabo-reserved-layers`）へはビルダーが
+   `-DTORABO_RL_KEYS=<n>` を `cmake-args` に出す。数が合わないと **ビルドは通ったまま**
+   実機でキーがずれる形で表面化するので、snippet 側は未知の値を `#error` にしている。
+
+### 6.4 Snippet composition
+
+| 半身 | 役割 | 追加される snippet |
+|---|---|---|
+| スイッチが載っている側 | central / peripheral どちらでも | `kscan-4-direction-switch`（kscan1 ＋ composite ＋ レイアウト拡張） |
+| 反対側 | central / peripheral どちらでも | `kscan-4-direction-switch-central`（レイアウト／transform のみ） |
+
+どちらも `chosen` の `zmk,kscan` と physical-layout を触るので、**ext_FW の入力系 snippet より
+先**に並べる（ビルダーの `buildModel()` がそう組む）。
+
+### 6.5 conf / west.yml への出力
+
+- `CONFIG_TORABO_SLOT_LEFT_STD=3` または `CONFIG_TORABO_SLOT_RIGHT_STD=3`
+  （`TORABO_CAPS_SLOT_SWITCH4`。Torabo Studio の FW情報タブが「4方向スイッチ」と表示する）
+- `config/west.yml` に `- name: zmk-driver-kscan-4-direction-switch` / `remote: sekigon-gonnoc`
+- `build.yaml` の `cmake-args` に `-DTORABO_RL_KEYS=<71|57|49>`（予約レイヤーを使う場合）
+
+### 6.6 未確認事項
+
+- 実機未検証（P0.19/18/16/20 の実配線、LEFT = UP+DOWN 2本組み合わせの意味）。
+- S / M サイズでの `chosen zmk,physical-layout`（素の dtsi は L 固定）。
