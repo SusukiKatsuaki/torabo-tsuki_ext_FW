@@ -17,8 +17,28 @@
  * なお CONFIG_TORABO_RESERVED_LAYERS は torabo-caps がアプリへ枚数を申告する
  * ためだけに残っている。DT の枚数はこのマクロが決める。
  *
- * Assumes the torabo-tsuki 66-key layout (rows 12/12/14/14/14). The added layers
- * come after the keymap's own layers, so their indices follow the real layers.
+ * The added layers come after the keymap's own layers, so their indices follow
+ * the real layers.
+ *
+ * KEY COUNT: a reserved layer must hold exactly as many bindings as the keymap's
+ * own layers, i.e. the key count of the physical layout this build selected.
+ * That count is passed the same way the layer count is, as a DTS preprocessor
+ * macro TORABO_RL_KEYS (Kconfig is not visible here -- see above):
+ *
+ *     cmake-args: -DDTS_EXTRA_CPPFLAGS="-DTORABO_RESERVED_LAYERS=10;-DTORABO_RL_KEYS=71"
+ *
+ * Supported counts (torabo-tsuki L/M/S, plain and with sekigon's 4-direction
+ * switch module, which adds one 5-key row at matrix row 5):
+ *
+ *     66 = L (12/12/14/14/14)           <- the default; what every build used
+ *     71 = L + 4-direction switch (+5)
+ *     52 = M (12/12/14/14)
+ *     57 = M + 4-direction switch (+5)
+ *     44 = S (10/10/12/12)
+ *     49 = S + 4-direction switch (+5)
+ *
+ * An unsupported value is a hard #error rather than a silently short layer: a
+ * binding-count mismatch does not fail the build, it garbles keys at runtime.
  *
  * Do NOT also declare reserved layers in your keymap.keymap when using this
  * (the counts would stack).
@@ -28,12 +48,61 @@
 #define TORABO_RESERVED_LAYERS 10
 #endif
 
+#ifndef TORABO_RL_KEYS
+#define TORABO_RL_KEYS 66
+#endif
+
+/* Row building blocks. A torabo-tsuki matrix row is 10/12/14 keys wide
+ * depending on the size; the 4-direction switch adds one 5-key row. */
+#define TORABO_RL_ROW5  &trans &trans &trans &trans &trans
+#define TORABO_RL_ROW10 &trans &trans &trans &trans &trans   &trans &trans &trans &trans &trans
+#define TORABO_RL_ROW12 &trans &trans &trans &trans &trans &trans   &trans &trans &trans &trans &trans &trans
+#define TORABO_RL_ROW14 &trans &trans &trans &trans &trans &trans &trans   &trans &trans &trans &trans &trans &trans &trans
+
+#if   TORABO_RL_KEYS == 66   /* L */
 #define TORABO_RL_TRANS \
-	&trans &trans &trans &trans &trans &trans   &trans &trans &trans &trans &trans &trans \
-	&trans &trans &trans &trans &trans &trans   &trans &trans &trans &trans &trans &trans \
-	&trans &trans &trans &trans &trans &trans &trans   &trans &trans &trans &trans &trans &trans &trans \
-	&trans &trans &trans &trans &trans &trans &trans   &trans &trans &trans &trans &trans &trans &trans \
-	&trans &trans &trans &trans &trans &trans &trans   &trans &trans &trans &trans &trans &trans &trans
+	TORABO_RL_ROW12 \
+	TORABO_RL_ROW12 \
+	TORABO_RL_ROW14 \
+	TORABO_RL_ROW14 \
+	TORABO_RL_ROW14
+#elif TORABO_RL_KEYS == 71   /* L + 4-direction switch */
+#define TORABO_RL_TRANS \
+	TORABO_RL_ROW12 \
+	TORABO_RL_ROW12 \
+	TORABO_RL_ROW14 \
+	TORABO_RL_ROW14 \
+	TORABO_RL_ROW14 \
+	TORABO_RL_ROW5
+#elif TORABO_RL_KEYS == 52   /* M */
+#define TORABO_RL_TRANS \
+	TORABO_RL_ROW12 \
+	TORABO_RL_ROW12 \
+	TORABO_RL_ROW14 \
+	TORABO_RL_ROW14
+#elif TORABO_RL_KEYS == 57   /* M + 4-direction switch */
+#define TORABO_RL_TRANS \
+	TORABO_RL_ROW12 \
+	TORABO_RL_ROW12 \
+	TORABO_RL_ROW14 \
+	TORABO_RL_ROW14 \
+	TORABO_RL_ROW5
+#elif TORABO_RL_KEYS == 44   /* S */
+#define TORABO_RL_TRANS \
+	TORABO_RL_ROW10 \
+	TORABO_RL_ROW10 \
+	TORABO_RL_ROW12 \
+	TORABO_RL_ROW12
+#elif TORABO_RL_KEYS == 49   /* S + 4-direction switch */
+#define TORABO_RL_TRANS \
+	TORABO_RL_ROW10 \
+	TORABO_RL_ROW10 \
+	TORABO_RL_ROW12 \
+	TORABO_RL_ROW12 \
+	TORABO_RL_ROW5
+#else
+#error "torabo-reserved-layers: unsupported TORABO_RL_KEYS (expected 44/49/52/57/66/71)"
+#endif
 
 &{/keymap} {
 #if TORABO_RESERVED_LAYERS >= 1
