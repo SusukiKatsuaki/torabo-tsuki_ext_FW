@@ -1,0 +1,4 @@
+name: torabo-rot-btn
+append:
+  EXTRA_DTC_OVERLAY_FILE: torabo-rot-btn.overlay
+  EXTRA_CONF_FILE: torabo-rot-btn.conf

@@ -1,0 +1,289 @@
+/*
+ * torabo-rot-btn — the PUSH SWITCH of a rotation device (EC11 encoder today,
+ * and the private hi-res dial later: the devicetree is identical, only the
+ * extension-connector pin differs).
+ *
+ * One snippet for every connector × role combination. It replaces the six
+ * encoder-button snippets (torabo-encoder-btn-local / -local-ext / -split /
+ * -split-ext / -recv / -recv-ext).
+ *
+ * The button is a bare GPIO, not a matrix key: it needs no transform, no
+ * physical-layout entry and no keymap binding. Zephyr's gpio-keys driver turns
+ * it into an INPUT_EV_KEY event; on a peripheral `zmk,input-split` relays that
+ * to the central, which decides what the click does from the runtime store
+ * (torabo-encoder-live).
+ *
+ * ===========================================================================
+ * DEFINES  (no defaults — a missing one is a hard #error)
+ * ===========================================================================
+ *   TORABO_ROT_BTN_STD    0 none | 1 local | 2 split
+ *                         this half's STANDARD FFC push, P0.19.
+ *   TORABO_ROT_BTN_EXT    0 none | 1 local | 2 split
+ *                         this half's EXTENSION FPC push, pin below.
+ *   TORABO_ROT_BTN_PSTD   0 none | 1 recv
+ *                         central receiving end for the OTHER half's standard push.
+ *   TORABO_ROT_BTN_PEXT   0 none | 1 recv
+ *                         central receiving end for the OTHER half's extension push.
+ *   TORABO_ROT_BTN_EXT_PIN  29 (default) | 31
+ *                         EC11 on the extender pushes P0.29 (its MOTION line,
+ *                         measured 2026-09-06). The hi-res dial pushes P0.31 —
+ *                         NOT measured on hardware, so the builder never emits it.
+ *
+ *   local = the button sits on the half that talks to the host: gpio-keys feeds
+ *           a local listener and the enc-button processor fires straight away.
+ *   split = the button sits on a peripheral: gpio-keys is exported over
+ *           `zmk,input-split`; nothing else happens on this half.
+ *   recv  = the central end of a `split`: the split slot with no device, plus
+ *           the processor and listener that act on it.
+ *
+ *   Split `reg` slots: standard push = 2, extension push = 3. Pointing devices
+ *   own 0 (and 1 when a half carries two), so 2/3 are always free.
+ *
+ * ⚠ ORDER MATTERS. ZMK's central subscribes to split inputs in devicetree
+ *   order, and a reg=0 pointing slot that is discovered first leaves a later
+ *   reg=2 unsubscribed — the button then never arrives (hardware, 2026-09-06:
+ *   swapping the snippet order alone fixed it). So the builder puts
+ *   torabo-rot-btn BEFORE the pointing snippets, and inside this file the
+ *   split_inputs block is written FIRST.
+ *
+ * Example (peripheral with a standard EC11, central receiving it):
+ *     peripheral: -S "... torabo-rot-btn ..."
+ *       cmake-args: -DDTS_EXTRA_CPPFLAGS="-DTORABO_ROT_BTN_STD=2;-DTORABO_ROT_BTN_EXT=0;-DTORABO_ROT_BTN_PSTD=0;-DTORABO_ROT_BTN_PEXT=0"
+ *     central:    -S "... torabo-rot-btn torabo-encoder-live ..."
+ *       cmake-args: -DDTS_EXTRA_CPPFLAGS="-DTORABO_ROT_BTN_STD=0;-DTORABO_ROT_BTN_EXT=0;-DTORABO_ROT_BTN_PSTD=1;-DTORABO_ROT_BTN_PEXT=0"
+ *
+ * ===========================================================================
+ * MIGRATION (PLAN-snippet-consolidation.md §2-C)
+ * ===========================================================================
+ *   torabo-encoder-btn-local      -> -DTORABO_ROT_BTN_STD=1
+ *   torabo-encoder-btn-local-ext  -> -DTORABO_ROT_BTN_EXT=1   (pin 29)
+ *   torabo-encoder-btn-split      -> -DTORABO_ROT_BTN_STD=2
+ *   torabo-encoder-btn-split-ext  -> -DTORABO_ROT_BTN_EXT=2   (⚠ now reg=3, was reg=2)
+ *   torabo-encoder-btn-recv       -> -DTORABO_ROT_BTN_PSTD=1
+ *   torabo-encoder-btn-recv-ext   -> -DTORABO_ROT_BTN_PEXT=1  (never existed on main)
+ */
+
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+#include <slots/torabo-slots.dtsi>
+
+#if !defined(TORABO_ROT_BTN_STD) && !defined(TORABO_ROT_BTN_EXT) && \
+    !defined(TORABO_ROT_BTN_PSTD) && !defined(TORABO_ROT_BTN_PEXT)
+#error "torabo-rot-btn: none of TORABO_ROT_BTN_STD/_EXT/_PSTD/_PEXT is defined. Pass them via cmake-args: -DDTS_EXTRA_CPPFLAGS=\"-DTORABO_ROT_BTN_STD=1;...\" (0 none / 1 local(recv) / 2 split)."
+#endif
+
+/* The four are a set: any one being given means the others mean "none". */
+#ifndef TORABO_ROT_BTN_STD
+#define TORABO_ROT_BTN_STD 0
+#endif
+#ifndef TORABO_ROT_BTN_EXT
+#define TORABO_ROT_BTN_EXT 0
+#endif
+#ifndef TORABO_ROT_BTN_PSTD
+#define TORABO_ROT_BTN_PSTD 0
+#endif
+#ifndef TORABO_ROT_BTN_PEXT
+#define TORABO_ROT_BTN_PEXT 0
+#endif
+#ifndef TORABO_ROT_BTN_EXT_PIN
+#define TORABO_ROT_BTN_EXT_PIN TORABO_PIN_EXT_BTN_EC11
+#endif
+
+#if (TORABO_ROT_BTN_STD) < 0 || (TORABO_ROT_BTN_STD) > 2
+#error "torabo-rot-btn: TORABO_ROT_BTN_STD must be 0 (none), 1 (local) or 2 (split)."
+#endif
+#if (TORABO_ROT_BTN_EXT) < 0 || (TORABO_ROT_BTN_EXT) > 2
+#error "torabo-rot-btn: TORABO_ROT_BTN_EXT must be 0 (none), 1 (local) or 2 (split)."
+#endif
+#if (TORABO_ROT_BTN_PSTD) < 0 || (TORABO_ROT_BTN_PSTD) > 1
+#error "torabo-rot-btn: TORABO_ROT_BTN_PSTD must be 0 (none) or 1 (central receiving end)."
+#endif
+#if (TORABO_ROT_BTN_PEXT) < 0 || (TORABO_ROT_BTN_PEXT) > 1
+#error "torabo-rot-btn: TORABO_ROT_BTN_PEXT must be 0 (none) or 1 (central receiving end)."
+#endif
+#if (TORABO_ROT_BTN_EXT_PIN) != 29 && (TORABO_ROT_BTN_EXT_PIN) != 31
+#error "torabo-rot-btn: TORABO_ROT_BTN_EXT_PIN must be 29 (EC11 push on the extender) or 31 (hi-res dial push, NOT measured)."
+#endif
+
+#if (TORABO_ROT_BTN_STD) == 0 && (TORABO_ROT_BTN_EXT) == 0 && \
+    (TORABO_ROT_BTN_PSTD) == 0 && (TORABO_ROT_BTN_PEXT) == 0
+#error "torabo-rot-btn: every slot is 0 — the snippet would emit nothing. Drop it from the snippet list instead."
+#endif
+
+/* A slot cannot be a local/split button here AND arrive from the other half. */
+#if (TORABO_ROT_BTN_STD) != 0 && (TORABO_ROT_BTN_PSTD) != 0
+#error "torabo-rot-btn: TORABO_ROT_BTN_STD and _PSTD are both set — the standard-FFC push is either on this half or on the other one."
+#endif
+#if (TORABO_ROT_BTN_EXT) != 0 && (TORABO_ROT_BTN_PEXT) != 0
+#error "torabo-rot-btn: TORABO_ROT_BTN_EXT and _PEXT are both set — the extension-FPC push is either on this half or on the other one."
+#endif
+
+/* Does the standard slot occupy the plain `enc_btn*` names? If it does, the
+ * extension slot takes the `_ext` suffixed ones. A build with only one of them
+ * (every builder-generated build today) therefore produces exactly the node
+ * names the old per-role snippets produced. */
+#define TORABO_RB_STD_PRESENT ((TORABO_ROT_BTN_STD) != 0 || (TORABO_ROT_BTN_PSTD) != 0)
+#define TORABO_RB_EXT_PRESENT ((TORABO_ROT_BTN_EXT) != 0 || (TORABO_ROT_BTN_PEXT) != 0)
+
+/* ===========================================================================
+ * 1. split slots — written FIRST so they precede any pointing reg=0 (see ⚠).
+ * `reg` is the node's unit address and cannot come from a macro, so the two
+ * literals 2 and 3 are written out under #if.
+ * ======================================================================== */
+#if (TORABO_ROT_BTN_STD) == 2 || (TORABO_ROT_BTN_PSTD) == 1 || \
+    (TORABO_ROT_BTN_EXT) == 2 || (TORABO_ROT_BTN_PEXT) == 1
+/ {
+    split_inputs {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+#if (TORABO_ROT_BTN_STD) == 2
+        enc_btn_split: enc_btn_split@2 {
+            compatible = "zmk,input-split";
+            reg = <2>;
+            device = <&enc_btn_keys>;
+        };
+#elif (TORABO_ROT_BTN_PSTD) == 1
+        enc_btn_split: enc_btn_split@2 {
+            compatible = "zmk,input-split";
+            reg = <2>;
+        };
+#endif
+
+#if (TORABO_ROT_BTN_EXT) == 2
+#if TORABO_RB_STD_PRESENT
+        enc_btn_split_ext: enc_btn_split@3 {
+            compatible = "zmk,input-split";
+            reg = <3>;
+            device = <&enc_btn_keys_ext>;
+        };
+#else
+        enc_btn_split_ext: enc_btn_split@3 {
+            compatible = "zmk,input-split";
+            reg = <3>;
+            device = <&enc_btn_keys>;
+        };
+#endif
+#elif (TORABO_ROT_BTN_PEXT) == 1
+        enc_btn_split_ext: enc_btn_split@3 {
+            compatible = "zmk,input-split";
+            reg = <3>;
+        };
+#endif
+    };
+};
+#endif
+
+/* ===========================================================================
+ * 2. the physical switches (gpio-keys). Active low + pull-up: the switch
+ *    shorts to GND when pressed.
+ * ======================================================================== */
+#if (TORABO_ROT_BTN_STD) == 1 || (TORABO_ROT_BTN_STD) == 2
+/ {
+    enc_btn_keys: enc_btn_keys {
+        compatible = "gpio-keys";
+
+        enc_btn: enc_btn {
+            gpios = <&gpio0 TORABO_PIN_STD_BTN (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+            zephyr,code = <INPUT_BTN_0>;
+        };
+    };
+};
+#endif
+
+#if (TORABO_ROT_BTN_EXT) == 1 || (TORABO_ROT_BTN_EXT) == 2
+#if TORABO_RB_STD_PRESENT
+/ {
+    enc_btn_keys_ext: enc_btn_keys_ext {
+        compatible = "gpio-keys";
+
+        enc_btn_ext: enc_btn_ext {
+            gpios = <&gpio0 TORABO_ROT_BTN_EXT_PIN (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+            zephyr,code = <INPUT_BTN_0>;
+        };
+    };
+};
+#else
+/ {
+    enc_btn_keys: enc_btn_keys {
+        compatible = "gpio-keys";
+
+        enc_btn: enc_btn {
+            gpios = <&gpio0 TORABO_ROT_BTN_EXT_PIN (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+            zephyr,code = <INPUT_BTN_0>;
+        };
+    };
+};
+#endif
+#endif
+
+/* ===========================================================================
+ * 3. processors + listeners — only on the half that talks to the host
+ *    (local, or the receiving end of a split). `behaviors` are the runtime
+ *    binding-synthesis references in the fixed order none/kp/mo/to/tog; what
+ *    the click does per layer comes from the store (torabo-encoder-live).
+ * ======================================================================== */
+#if (TORABO_ROT_BTN_STD) == 1 || (TORABO_ROT_BTN_PSTD) == 1
+/ {
+    enc_button: enc_button {
+        compatible = "torabo,input-processor-enc-button";
+        #input-processor-cells = <0>;
+        code = <0x100>; /* INPUT_BTN_0 — must match zephyr,code above */
+        behaviors = <&none>, <&kp 0>, <&mo 0>, <&to 0>, <&tog 0>;
+    };
+
+    enc_btn_listener: enc_btn_listener {
+        compatible = "zmk,input-listener";
+#if (TORABO_ROT_BTN_STD) == 1
+        device = <&enc_btn_keys>;
+#else
+        device = <&enc_btn_split>;
+#endif
+        status = "okay";
+        input-processors = <&enc_button>;
+    };
+};
+#endif
+
+#if (TORABO_ROT_BTN_EXT) == 1 || (TORABO_ROT_BTN_PEXT) == 1
+#if TORABO_RB_STD_PRESENT
+/ {
+    enc_button_ext: enc_button_ext {
+        compatible = "torabo,input-processor-enc-button";
+        #input-processor-cells = <0>;
+        code = <0x100>;
+        behaviors = <&none>, <&kp 0>, <&mo 0>, <&to 0>, <&tog 0>;
+    };
+
+    enc_btn_listener_ext: enc_btn_listener_ext {
+        compatible = "zmk,input-listener";
+#if (TORABO_ROT_BTN_EXT) == 1
+        device = <&enc_btn_keys_ext>;
+#else
+        device = <&enc_btn_split_ext>;
+#endif
+        status = "okay";
+        input-processors = <&enc_button_ext>;
+    };
+};
+#else
+/ {
+    enc_button: enc_button {
+        compatible = "torabo,input-processor-enc-button";
+        #input-processor-cells = <0>;
+        code = <0x100>;
+        behaviors = <&none>, <&kp 0>, <&mo 0>, <&to 0>, <&tog 0>;
+    };
+
+    enc_btn_listener: enc_btn_listener {
+        compatible = "zmk,input-listener";
+#if (TORABO_ROT_BTN_EXT) == 1
+        device = <&enc_btn_keys>;
+#else
+        device = <&enc_btn_split_ext>;
+#endif
+        status = "okay";
+        input-processors = <&enc_button>;
+    };
+};
+#endif
+#endif
