@@ -1,0 +1,118 @@
+/*
+ * torabo-split-recv — the CENTRAL's receiving end for pointing devices that the
+ * peripheral half exports over `zmk,input-split`.
+ *
+ * One snippet, one define, N slots: which `reg` slots this build receives comes
+ * from a BIT MASK, because the same snippet cannot be applied twice in one
+ * build. This is the same shape as TORABO_ENC_SLOTS / TORABO_TP_LIVE, and it
+ * deliberately does NOT encode "device × role" in the snippet NAME
+ * (PLAN-snippet-consolidation.md §2).
+ *
+ * ===========================================================================
+ * DEFINES  (no default — a missing one is a hard #error)
+ * ===========================================================================
+ *   TORABO_SPLIT_RECV_REGS   bit mask, 1..3:
+ *
+ *      1  reg <0> — the peripheral's FIRST pointing device.
+ *         ⚠ The BUILDER NEVER EMITS THIS BIT. The config repository already
+ *           ships `input-split-listener`, which is exactly this node set, on
+ *           BOTH its master and its feat branch, so reg 0 stays in ONE place
+ *           and ext_FW never becomes a second source for the same node. The
+ *           bit exists so an ext_FW-only build (or a config repo that drops
+ *           the snippet) can still stand on its own; do not combine it with
+ *           `input-split-listener` in the same build.
+ *
+ *      2  reg <1> — the peripheral's SECOND pointing device, i.e. the half
+ *         that carries BOTH a standard-FFC ball/pad (reg 0) AND an extension
+ *         pad (reg 1, from `input-trackpad-ext` with TORABO_PAD_EXT_REG=1).
+ *         This is the "double ball + double extension pad" configuration.
+ *         Node/label names and the per-layer children are a 1:1 restoration of
+ *         the retired `input-split-listener-reg1` snippet.
+ *
+ *     cmake-args: -DDTS_EXTRA_CPPFLAGS="-DTORABO_SPLIT_RECV_REGS=2"
+ *
+ * ORDER: apply AFTER `input-split-listener` (so reg 0 is discovered first) and
+ * BEFORE `torabo-trackpad-live`, which rewrites the listeners created here:
+ *   -S "... input-split-listener torabo-split-recv torabo-trackpad-live ..."
+ *
+ * ⚠ TWO input-splits ON ONE HALF NEED THE FORKED ZMK.
+ *   Upstream ZMK's central rewrites the connection parameters in the middle of
+ *   GATT discovery; at MTU 23 the second `zmk,input-split` characteristic is
+ *   then never subscribed and that device is silently dead (root cause found
+ *   2026-09-06). tak-2025/zmk branch `dev` (52fe6d1 and later) fixes it, and
+ *   the builder's west.yml block already pins exactly that. A build that uses
+ *   this snippet with upstream zmk COMPILES and then loses one pointer.
+ *
+ * NOTE on rotation push buttons: those take reg <2>/<3> and are received by
+ * `torabo-rot-btn` (TORABO_ROT_BTN_PSTD / _PEXT), not here. They must be
+ * discovered BEFORE reg <0>, which is why the builder puts torabo-rot-btn
+ * first on the PERIPHERAL's snippet list.
+ */
+
+#include <input/processors.dtsi>
+#include <dt-bindings/zmk/input_transform.h>
+#include <slots/torabo-slots.dtsi>
+
+#ifndef TORABO_SPLIT_RECV_REGS
+#error "torabo-split-recv: TORABO_SPLIT_RECV_REGS is not defined. Pass it via cmake-args: -DDTS_EXTRA_CPPFLAGS=\"-DTORABO_SPLIT_RECV_REGS=N\" (1 = reg 0, 2 = reg 1, 3 = both)."
+#endif
+#if (TORABO_SPLIT_RECV_REGS) < 1 || (TORABO_SPLIT_RECV_REGS) > 3
+#error "torabo-split-recv: TORABO_SPLIT_RECV_REGS must be 1, 2 or 3 (bit 0 = reg 0, bit 1 = reg 1; regs 2/3 belong to the rotation push buttons)."
+#endif
+
+/ {
+    split_inputs {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+/* `reg` is the node's unit address and cannot come from a macro (C5), so both
+ * literals are written out under #if. */
+#if ((TORABO_SPLIT_RECV_REGS) & 1)
+        pointing_device_split: pointing_device_split@0 {
+            compatible = "zmk,input-split";
+            reg = <0>;
+        };
+#endif
+#if ((TORABO_SPLIT_RECV_REGS) & 2)
+        pointing_device_split_1: pointing_device_split@1 {
+            compatible = "zmk,input-split";
+            reg = <1>;
+        };
+#endif
+    };
+
+#if ((TORABO_SPLIT_RECV_REGS) & 1)
+    /* Identical to the config repository's input-split-listener. */
+    pointing_device_split_listener: pointing_device_split_listener {
+        compatible = "zmk,input-listener";
+        device = <&pointing_device_split>;
+        status = "okay";
+        input-processors = <&zip_xy_transform (INPUT_TRANSFORM_X_INVERT | INPUT_TRANSFORM_Y_INVERT)>;
+    };
+#endif
+
+#if ((TORABO_SPLIT_RECV_REGS) & 2)
+    /* 1:1 restoration of the retired input-split-listener-reg1: the per-layer
+     * children mirror the extension pad's own local listener
+     * (input-trackpad-ext, ROLE=1), because reg 1 is always that same pad on
+     * the other half. torabo-trackpad-live (TORABO_TP_LIVE bit 4) deletes them
+     * and installs tp_pointer/tp_keys with device-id 2 instead. */
+    pointing_device_split_listener_1: pointing_device_split_listener_1 {
+        compatible = "zmk,input-listener";
+        device = <&pointing_device_split_1>;
+        status = "okay";
+        scroll_vertical {
+            layers = <3>;
+            input-processors = <&zip_xy_transform (INPUT_TRANSFORM_X_INVERT)>, <&zip_xy_scaler 1 8>, <&zip_x_scaler 0 1>, <&zip_xy_to_scroll_mapper>;
+        };
+        scroll_horizontal {
+            layers = <2>;
+            input-processors = <&zip_xy_transform (INPUT_TRANSFORM_X_INVERT)>, <&zip_xy_scaler 1 8>, <&zip_y_scaler 0 1>, <&zip_xy_to_scroll_mapper>;
+        };
+        mouse_mode {
+            layers = <0 1>;
+            input-processors = <&zip_xy_transform (INPUT_TRANSFORM_X_INVERT | INPUT_TRANSFORM_Y_INVERT)>, <&zip_temp_layer 1 500>;
+        };
+    };
+#endif
+};

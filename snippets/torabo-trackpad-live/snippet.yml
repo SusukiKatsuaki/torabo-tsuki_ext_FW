@@ -1,0 +1,4 @@
+name: torabo-trackpad-live
+append:
+  EXTRA_DTC_OVERLAY_FILE: torabo-trackpad-live.overlay
+  EXTRA_CONF_FILE: torabo-trackpad-live.conf

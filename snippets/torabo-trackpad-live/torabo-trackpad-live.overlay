@@ -1,0 +1,143 @@
+/*
+ * torabo-trackpad-live — v2 runtime (store-driven) trackpad configuration, for
+ * either or BOTH of the two device slots the wire knows about.
+ *
+ * Replaces the fixed per-layer children of a pointing listener with the
+ * runtime tp_pointer (axis path) + tp_keys (tap/gesture path) processors, so
+ * what each layer does comes from the store and is editable live in
+ * Torabo-Studio. This one snippet replaces torabo-trackpad-live-ext and
+ * torabo-trackpad-live-split.
+ *
+ * ===========================================================================
+ * DEFINES  (no default — a missing one is a hard #error)
+ * ===========================================================================
+ *   TORABO_TP_LIVE   bit mask, 1..7:
+ *
+ *      1  the CENTRAL's own extension pad — device-id 1, rewires
+ *         &pointing_listener_ext (from input-trackpad-ext, ROLE=1)
+ *      2  the OTHER half's FIRST split pointing device (reg 0) — device-id 0,
+ *         rewires &pointing_device_split_listener (from input-split-listener).
+ *         Only set this when that device really is a PAD: on a half whose
+ *         standard FFC carries a trackball, reg 0 is the ball and it belongs to
+ *         the ztc/trackball path, not to the trackpad store.
+ *      4  the OTHER half's SECOND split pointing device (reg 1) — device-id 2,
+ *         rewires &pointing_device_split_listener_1 (from torabo-split-recv,
+ *         TORABO_SPLIT_RECV_REGS bit 1). reg 1 is always that half's EXTENSION
+ *         pad, i.e. the "double ball + double extension pad" configuration.
+ *
+ *   The device ids are the wire's slots (config.h / TP_MAX_DEVICES = 4):
+ *   dev0 = the peripheral's reg-0 pointing device, dev1 = the central's
+ *   extension pad, dev2 = the peripheral's reg-1 extension pad. A build with
+ *   both pads uses =3; that is what tako-custom does. Double ball + double
+ *   extension pad uses =5 (bit 2 stays clear because reg 0 is a ball).
+ *   Each bit must have a matching CONFIG_ZMK_TRACKPAD_CONFIG_DEV<n>_META in the
+ *   conf, or Studio labels the device "デバイス N" — the builder emits both.
+ *
+ *     cmake-args: -DDTS_EXTRA_CPPFLAGS="-DTORABO_TP_LIVE=3"
+ *
+ * ORDER: apply AFTER the snippets that define the listeners it rewrites:
+ *   -S "... input-trackpad-ext input-split-listener ... torabo-trackpad-live ..."
+ *
+ * `behaviors` are the runtime binding-synthesis references (binding.h) in the
+ * fixed order <&none>, <&kp>, <&mo>, <&to>, <&tog>; the app assigns any
+ * keycode / consumer usage / layer per axis-swipe and per gesture.
+ * zip_temp_layer keeps the auto-mouse-layer on move. tp_pointer sees REL
+ * events only, tp_keys KEY events only.
+ *
+ * ===========================================================================
+ * MIGRATION (PLAN-snippet-consolidation.md §2-E)
+ * ===========================================================================
+ *   torabo-trackpad-live-ext    -> torabo-trackpad-live + -DTORABO_TP_LIVE=1
+ *   torabo-trackpad-live-split  -> torabo-trackpad-live + -DTORABO_TP_LIVE=2
+ *   both of the above           -> torabo-trackpad-live + -DTORABO_TP_LIVE=3
+ *   (bit 4 is new in 2026-09-20 — the retired input-split-listener-reg1 path
+ *    never had a live-config twin at all.)
+ */
+
+#include <input/processors.dtsi>
+#include <dt-bindings/zmk/keys.h>
+#include <slots/torabo-slots.dtsi>
+
+#ifndef TORABO_TP_LIVE
+#error "torabo-trackpad-live: TORABO_TP_LIVE is not defined. Pass it via cmake-args: -DDTS_EXTRA_CPPFLAGS=\"-DTORABO_TP_LIVE=N\" (1 = central extension pad / 2 = pad over split / 3 = both)."
+#endif
+#if (TORABO_TP_LIVE) < 1 || (TORABO_TP_LIVE) > 7
+#error "torabo-trackpad-live: TORABO_TP_LIVE must be a bit mask 1..7 (1 = central extension pad / 2 = split reg 0 / 4 = split reg 1)."
+#endif
+
+#if ((TORABO_TP_LIVE) & 1)
+/* --- device 1: the central's own extension pad --------------------------- */
+/ {
+    tp_pointer_right: tp_pointer_right {
+        compatible = "zmk,input-processor-tp-pointer";
+        #input-processor-cells = <0>;
+        device-id = <1>;
+        behaviors = <&none>, <&kp 0>, <&mo 0>, <&to 0>, <&tog 0>;
+    };
+    tp_keys_right: tp_keys_right {
+        compatible = "zmk,input-processor-tp-keys";
+        #input-processor-cells = <0>;
+        device-id = <1>;
+        behaviors = <&none>, <&kp 0>, <&mo 0>, <&to 0>, <&tog 0>;
+    };
+};
+
+&pointing_listener_ext {
+    /delete-node/ scroll_vertical;
+    /delete-node/ scroll_horizontal;
+    /delete-node/ mouse_mode;
+    input-processors = <&tp_pointer_right>, <&tp_keys_right>, <&zip_temp_layer 1 500>;
+};
+#endif
+
+#if ((TORABO_TP_LIVE) & 2)
+/* --- device 0: the other half's pad, arriving over split ----------------- */
+/ {
+    tp_pointer_left: tp_pointer_left {
+        compatible = "zmk,input-processor-tp-pointer";
+        #input-processor-cells = <0>;
+        device-id = <0>;
+        behaviors = <&none>, <&kp 0>, <&mo 0>, <&to 0>, <&tog 0>;
+    };
+    tp_keys_left: tp_keys_left {
+        compatible = "zmk,input-processor-tp-keys";
+        #input-processor-cells = <0>;
+        device-id = <0>;
+        behaviors = <&none>, <&kp 0>, <&mo 0>, <&to 0>, <&tog 0>;
+    };
+};
+
+&pointing_device_split_listener {
+    /delete-node/ scroll_vertical;
+    /delete-node/ scroll_horizontal;
+    /delete-node/ mouse_mode;
+    input-processors = <&tp_pointer_left>, <&tp_keys_left>, <&zip_temp_layer 1 500>;
+};
+#endif
+
+#if ((TORABO_TP_LIVE) & 4)
+/* --- device 2: the other half's SECOND split pointing device (reg 1) ------ *
+ * Its listener comes from torabo-split-recv (TORABO_SPLIT_RECV_REGS bit 1),
+ * so that snippet must be applied BEFORE this one. */
+/ {
+    tp_pointer_split_1: tp_pointer_split_1 {
+        compatible = "zmk,input-processor-tp-pointer";
+        #input-processor-cells = <0>;
+        device-id = <2>;
+        behaviors = <&none>, <&kp 0>, <&mo 0>, <&to 0>, <&tog 0>;
+    };
+    tp_keys_split_1: tp_keys_split_1 {
+        compatible = "zmk,input-processor-tp-keys";
+        #input-processor-cells = <0>;
+        device-id = <2>;
+        behaviors = <&none>, <&kp 0>, <&mo 0>, <&to 0>, <&tog 0>;
+    };
+};
+
+&pointing_device_split_listener_1 {
+    /delete-node/ scroll_vertical;
+    /delete-node/ scroll_horizontal;
+    /delete-node/ mouse_mode;
+    input-processors = <&tp_pointer_split_1>, <&tp_keys_split_1>, <&zip_temp_layer 1 500>;
+};
+#endif
