@@ -1,9 +1,11 @@
 /*
- * Second trackpad on the RIGHT (central) board, connected through the
- * bmp-boost-led-extender FPC.
+ * input-trackpad-ext — IQS7211E trackpad on the EXTENSION FPC (bmp-boost LED
+ * extender), for either role and either pad kind.
  *
- * The extender breaks out a separate set of GPIOs, so this pad lives on its
- * own I2C instance (i2c1 / TWIM1) to avoid clashing with the right-side
+ * This one snippet replaces input-trackpad-ext / -split / -split-reg1 / -diy.
+ *
+ * The extender breaks out its own set of GPIOs, so this pad lives on its own
+ * I2C instance (i2c1 / TWIM1) and never clashes with the standard-FFC
  * trackball, which uses spi0 (SPIM0 == TWIM0 on nRF52840).
  *
  * extender FPC -> nRF GPIO, per the OFFICIAL BMP Boost Extender Mini trackpad
@@ -11,10 +13,81 @@
  *   SDA=P0.17  SCL=P0.21  RDY(irq)=P0.31  POW=P0.24
  * (The 00ref/v2 DIY pad has a different FPC pinout — do NOT derive the official
  *  pad's RDY from it; the official example puts RDY on P0.31.)
+ * ⚠ POW=P0.24 is a shared rail. Getting the FFC's contact side the wrong way
+ *   round shorts the whole I2C bus (this has already caused real damage).
+ *
+ * ===========================================================================
+ * DEFINES
+ * ===========================================================================
+ *   TORABO_PAD_EXT_ROLE   1 local (default) | 2 split
+ *        1 = the pad is on the CENTRAL half. The listener is built in, with the
+ *            historical per-layer children (move / h-scroll / v-scroll).
+ *        2 = the pad is on a PERIPHERAL. No listener; the device is exported
+ *            over `zmk,input-split` and the central receives it with
+ *            input-split-listener.
+ *
+ *   TORABO_PAD_EXT_REG    0 (default) | 1        [only used when ROLE=2]
+ *        The `zmk,input-split` slot. 0 is right when the extension pad is the
+ *        peripheral's ONLY pointing device (an encoder goes through the sensor
+ *        path and eats no reg slot). 1 is for a peripheral that also carries a
+ *        standard-FFC ball/pad — the central then needs a second receiver.
+ *        The builder does not emit 1 today (two pointing devices on one
+ *        peripheral is unsupported), but the capability costs nothing to keep.
+ *
+ *   TORABO_PAD_EXT_KIND   1 official mini (default) | 2 DIY (00ref/v2)
+ *        Selects the IQS7211E init blob. The pad on the extender is a MINI
+ *        trackpad (user-confirmed 2026-07-09): the driver's built-in
+ *        iqs7211e_init_default is tuned for the CIRCULAR low-power pad and
+ *        would mis-initialise a mini. The DIY pad uses the same driver, wiring
+ *        and address; only its Rx/Tx geometry differs, so all that changes is
+ *        the blob — which is still the official one until a DIY blob is
+ *        generated with the Azoteq tool, i.e. 2 is currently a no-op.
+ *
+ *     cmake-args: -DDTS_EXTRA_CPPFLAGS="-DTORABO_PAD_EXT_ROLE=2;-DTORABO_PAD_EXT_REG=0;-DTORABO_PAD_EXT_KIND=1"
+ *
+ * ===========================================================================
+ * MIGRATION (PLAN-snippet-consolidation.md §2-D)
+ * ===========================================================================
+ *   input-trackpad-ext            -> -DTORABO_PAD_EXT_ROLE=1
+ *   input-trackpad-ext-split      -> -DTORABO_PAD_EXT_ROLE=2 (REG=0)
+ *   input-trackpad-ext-split-reg1 -> -DTORABO_PAD_EXT_ROLE=2;-DTORABO_PAD_EXT_REG=1
+ *                                    (the snippet itself is DELETED)
+ *   input-trackpad-ext-diy        -> -DTORABO_PAD_EXT_KIND=2 (no longer a
+ *                                    second overlay stacked on the first)
+ *
+ * ⚠ STAGE-1 COMPATIBILITY DEFAULT: with no define at all this behaves exactly
+ *   like the historical `input-trackpad-ext` (ROLE=1, REG=0, KIND=1), so a
+ *   build.yaml written before the consolidation keeps working unchanged.
+ *   Stage 2 turns the missing ROLE into a hard #error.
  */
 
 #include <input/processors.dtsi>
 #include <dt-bindings/zmk/input_transform.h>
+#include <slots/torabo-slots.dtsi>
+
+#ifndef TORABO_PAD_EXT_ROLE
+/* stage-1 compatibility: bare `input-trackpad-ext` == the old central snippet */
+#define TORABO_PAD_EXT_ROLE TORABO_ROLE_LOCAL
+#endif
+#ifndef TORABO_PAD_EXT_REG
+#define TORABO_PAD_EXT_REG 0
+#endif
+#ifndef TORABO_PAD_EXT_KIND
+#define TORABO_PAD_EXT_KIND 1
+#endif
+
+#if (TORABO_PAD_EXT_ROLE) != 1 && (TORABO_PAD_EXT_ROLE) != 2
+#error "input-trackpad-ext: TORABO_PAD_EXT_ROLE must be 1 (local, central half) or 2 (split, peripheral half)."
+#endif
+#if (TORABO_PAD_EXT_REG) != 0 && (TORABO_PAD_EXT_REG) != 1
+#error "input-trackpad-ext: TORABO_PAD_EXT_REG must be 0 or 1 (zmk,input-split slot; 2 and 3 belong to the rotation push buttons)."
+#endif
+#if (TORABO_PAD_EXT_KIND) != 1 && (TORABO_PAD_EXT_KIND) != 2
+#error "input-trackpad-ext: TORABO_PAD_EXT_KIND must be 1 (official mini pad) or 2 (DIY 00ref/v2 pad)."
+#endif
+#if (TORABO_PAD_EXT_ROLE) == 1 && (TORABO_PAD_EXT_REG) != 0
+#error "input-trackpad-ext: TORABO_PAD_EXT_REG only means something with ROLE=2 (split). A central-local pad has no split slot."
+#endif
 
 &pinctrl {
     i2c1_default: i2c1_default {
@@ -48,20 +121,24 @@
         status = "okay";
         compatible = "azoteq,iqs7211e";
         reg = <0x56>;
-        irq-gpios = <&gpio0 31 (GPIO_PULL_UP)>;
-        power-gpios = <&gpio0 24 (GPIO_ACTIVE_HIGH | NRF_GPIO_DRIVE_H1)>;
-        /*
-         * The pad on the extender is a MINI trackpad (user-confirmed 2026-07-09),
-         * so it needs the mini electrode config. The driver's built-in
-         * iqs7211e_init_default is tuned for the CIRCULAR low-power pad and would
-         * mis-initialise a mini. (The official extender example omits init-symbol
-         * only because it assumes the circular module.)
-         */
+        irq-gpios = <&gpio0 TORABO_PIN_EXT_PAD_RDY (GPIO_PULL_UP)>;
+        power-gpios = <&gpio0 TORABO_PIN_EXT_PAD_POW (GPIO_ACTIVE_HIGH | NRF_GPIO_DRIVE_H1)>;
+#if (TORABO_PAD_EXT_KIND) == 2
+        /* DIY (00ref/v2) pad. TODO: replace with a DIY-specific IQS7211E init
+         * once generated with the Azoteq tool. Until then it is the official
+         * mini blob => no behavioural change yet. */
         init-symbol = "mini_trackpad_iqs7211e_init";
         init-length = <217>;
+#else
+        /* official BMP Boost Extender MINI pad */
+        init-symbol = "mini_trackpad_iqs7211e_init";
+        init-length = <217>;
+#endif
     };
 };
 
+#if (TORABO_PAD_EXT_ROLE) == 1
+/* --- central half: the listener lives here ------------------------------- */
 / {
     pointing_listener_ext: pointing_listener_ext {
         compatible = "zmk,input-listener";
@@ -81,3 +158,28 @@
         };
     };
 };
+#else
+/* --- peripheral half: export over split, no listener --------------------- *
+ * `reg` is the node's unit address and cannot come from a macro (C5), so the
+ * two literals are written out. */
+/ {
+    split_inputs {
+        #address-cells = <1>;
+        #size-cells = <0>;
+
+#if (TORABO_PAD_EXT_REG) == 0
+        pointing_device_split: pointing_device_split@0 {
+            compatible = "zmk,input-split";
+            reg = <0>;
+            device = <&pointing_device_ext>;
+        };
+#else
+        pointing_device_split_1: pointing_device_split@1 {
+            compatible = "zmk,input-split";
+            reg = <1>;
+            device = <&pointing_device_ext>;
+        };
+#endif
+    };
+};
+#endif

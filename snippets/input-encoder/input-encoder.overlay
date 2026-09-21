@@ -1,40 +1,165 @@
-#include <dt-bindings/zmk/keys.h>
-
 /*
- * 標準FFC のロータリーエンコーダ（EC11・A/B相のみ。ボタンは別スニペット encoder-button）。
- * このスニペットを「物理的にエンコーダが載っている側」のビルドに適用する。
- *   central 側に載る場合  : これ単体でローカル動作（keymap の sensor-bindings で割当）。
- *   peripheral 側に載る場合: これ＋相手(central)に input-encoder-recv を併用（ZMK 分割センサー中継）。
+ * input-encoder — rotary encoder (EC11, A/B phases only) for ANY of the four
+ * connector slots. The push switch is a separate concern: see torabo-rot-btn.
  *
- * ピン: A=P0.18 / B=P0.16（標準FFC。トラックボール/ミニパッドと排他＝同じピンを使う）。
- * 参照: ZMK 公式テスト app/tests/ble/split/peripheral-encoder/ と sofle の構成に準拠。
+ * This one snippet replaces the four role/connector-specific ones
+ * (input-encoder / -ext / -recv / -ext-recv). Which slots it wires is a
+ * devicetree preprocessor define, not the snippet name, because the same
+ * snippet cannot be applied twice in one build — so "standard AND extension"
+ * has to be expressible as a single value.
+ *
+ * ===========================================================================
+ * DEFINES
+ * ===========================================================================
+ *   TORABO_ENC_SLOTS   bit mask, 1..15. OR the slots that carry an EC11:
+ *
+ *        1  STD   this half's standard FFC   A=P0.18 B=P0.16   status=okay
+ *        2  EXT   this half's extension FPC  A=P0.17 B=P0.21   status=okay
+ *        4  PSTD  the OTHER half's standard FFC   — central receiving end,
+ *                 node status=disabled, sensors entry only
+ *        8  PEXT  the OTHER half's extension FPC  — central receiving end,
+ *                 node status=disabled, sensors entry only
+ *
+ *     Example: standard encoder on this (peripheral) half     -> =1
+ *              central receiving the other half's standard    -> =4
+ *              one EC11 on each connector of this half        -> =3
+ *              central receiving BOTH of the other half's     -> =12
+ *
+ *     STD|PSTD (1|4 = 5) and EXT|PEXT (2|8 = 10) are contradictions -- the same
+ *     physical encoder cannot be on this half and on the other one -- so those
+ *     bit pairs are a hard #error. The usable values are therefore
+ *     1 2 3 4 6 7 8 9 11 12 13 14, not all of 1..15.
+ *
+ * A "receiving end" (4/8) declares the encoder node DISABLED and keeps only the
+ * `sensors` entry: ZMK's keymap-sensors needs the central to hold the same
+ * number of sensors, in the same order, as the physical side, so that
+ * sensor_index lines up across the split. The central must not drive the pins
+ * itself (P0.18/16 are the trackball's on that half).
+ *
+ * Passed from build.yaml as part of the cmake-args list (SEMICOLON separated):
+ *     cmake-args: -DDTS_EXTRA_CPPFLAGS="-DTORABO_ENC_SLOTS=1"
+ *
+ * ===========================================================================
+ * MIGRATION (PLAN-snippet-consolidation.md §2-A)
+ * ===========================================================================
+ *   input-encoder           -> input-encoder + -DTORABO_ENC_SLOTS=1
+ *   input-encoder-ext       -> input-encoder + -DTORABO_ENC_SLOTS=2
+ *   input-encoder-recv      -> input-encoder + -DTORABO_ENC_SLOTS=4
+ *   input-encoder-ext-recv  -> input-encoder + -DTORABO_ENC_SLOTS=8
+ *   (the three derived snippets still exist in stage 1 and are removed in stage 2)
+ *
+ * ⚠ STAGE-1 COMPATIBILITY DEFAULT: with no define at all this snippet behaves
+ *   exactly like the historical `input-encoder` (=1, standard FFC, physical
+ *   side), so a build.yaml written before the consolidation keeps working
+ *   unchanged. Stage 2 turns the missing define into a hard #error, so the
+ *   builder ALWAYS emits it.
+ *
+ * ⚠ ZMK limit: `sensor-bindings` are looked up by a GLOBAL sensor_index, and
+ *   both halves must agree on the list. The builder allows one rotation device
+ *   per keyboard today; a mask with two bits set builds, but the runtime
+ *   encoder config (torabo-encoder-live) only routes index 0.
  */
 
+#include <dt-bindings/zmk/keys.h>
+#include <slots/torabo-slots.dtsi>
+
+#ifndef TORABO_ENC_SLOTS
+/* stage-1 compatibility: bare `input-encoder` == the old standard-FFC snippet */
+#define TORABO_ENC_SLOTS TORABO_SLOT_B_STD
+#endif
+
+#if (TORABO_ENC_SLOTS) < 1 || (TORABO_ENC_SLOTS) > TORABO_SLOT_B_ALL
+#error "input-encoder: TORABO_ENC_SLOTS must be 1..15 (1=STD 2=EXT 4=PSTD 8=PEXT, OR-ed). Pass it via cmake-args: -DDTS_EXTRA_CPPFLAGS=\"-DTORABO_ENC_SLOTS=N\"."
+#endif
+
+/* STD and PSTD are the same node (one standard-FFC encoder, here or there);
+ * likewise EXT and PEXT. Asking for both at once is a contradiction. */
+#if ((TORABO_ENC_SLOTS) & TORABO_SLOT_B_STD) && ((TORABO_ENC_SLOTS) & TORABO_SLOT_B_PSTD)
+#error "input-encoder: TORABO_ENC_SLOTS names STD and PSTD at once — the standard-FFC encoder is either on this half or on the other one, not both."
+#endif
+#if ((TORABO_ENC_SLOTS) & TORABO_SLOT_B_EXT) && ((TORABO_ENC_SLOTS) & TORABO_SLOT_B_PEXT)
+#error "input-encoder: TORABO_ENC_SLOTS names EXT and PEXT at once — the extension-FPC encoder is either on this half or on the other one, not both."
+#endif
+
+/* ---------------------------------------------------------------------------
+ * The `sensors` phandle list. Fixed order STD/PSTD first, then EXT/PEXT, so the
+ * two halves of a split derive the same sensor_index from the same mask.
+ * (A phandle array may hold several phandles in ONE <> cell list.)
+ * ------------------------------------------------------------------------ */
+#if ((TORABO_ENC_SLOTS) & (TORABO_SLOT_B_STD | TORABO_SLOT_B_PSTD))
+#define TORABO_ENC_SENSOR_STD &standard_encoder
+#else
+#define TORABO_ENC_SENSOR_STD
+#endif
+#if ((TORABO_ENC_SLOTS) & (TORABO_SLOT_B_EXT | TORABO_SLOT_B_PEXT))
+#define TORABO_ENC_SENSOR_EXT &ext_encoder
+#else
+#define TORABO_ENC_SENSOR_EXT
+#endif
+
+/* One static default binding per encoder (volume ±). See the note at the end. */
+#define TORABO_ENC_DEFAULT_BINDING &inc_dec_kp C_VOL_UP C_VOL_DN
+#if ((TORABO_ENC_SLOTS) & (TORABO_SLOT_B_STD | TORABO_SLOT_B_PSTD))
+#define TORABO_ENC_BINDING_STD TORABO_ENC_DEFAULT_BINDING
+#else
+#define TORABO_ENC_BINDING_STD
+#endif
+#if ((TORABO_ENC_SLOTS) & (TORABO_SLOT_B_EXT | TORABO_SLOT_B_PEXT))
+#define TORABO_ENC_BINDING_EXT TORABO_ENC_DEFAULT_BINDING
+#else
+#define TORABO_ENC_BINDING_EXT
+#endif
+
 / {
+#if ((TORABO_ENC_SLOTS) & (TORABO_SLOT_B_STD | TORABO_SLOT_B_PSTD))
     standard_encoder: encoder_standard {
         compatible = "alps,ec11";
         a-gpios = <&gpio0 18 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
         b-gpios = <&gpio0 16 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
         steps = <80>;
+#if ((TORABO_ENC_SLOTS) & TORABO_SLOT_B_STD)
         status = "okay";
+#else
+        /* PSTD: the central must not drive P0.18/16 (the trackball lives there);
+         * the node exists only so keymap-sensors can hold its slot. */
+        status = "disabled";
+#endif
     };
+#endif
+
+#if ((TORABO_ENC_SLOTS) & (TORABO_SLOT_B_EXT | TORABO_SLOT_B_PEXT))
+    ext_encoder: encoder_ext {
+        compatible = "alps,ec11";
+        a-gpios = <&gpio0 17 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
+        b-gpios = <&gpio0 21 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
+        steps = <80>;
+#if ((TORABO_ENC_SLOTS) & TORABO_SLOT_B_EXT)
+        status = "okay";
+#else
+        status = "disabled";
+#endif
+    };
+#endif
 
     sensors: sensors {
         compatible = "zmk,keymap-sensors";
-        sensors = <&standard_encoder>;
+        sensors = <TORABO_ENC_SENSOR_STD TORABO_ENC_SENSOR_EXT>;
         triggers-per-rotation = <20>;
         status = "okay";
     };
 };
 
 /*
- * 静的な既定割当（ベースライン）: 回転で音量 ±。
- * sensor-bindings は cascade する（上位レイヤーに無ければ下位に落ちる）ので、
- * layer_0 に置けば全レイヤーの既定になり、必要な層だけ keymap で上書きできる。
- * エンコーダ1個の前提（sensors LEN=1 → binding 1個）。ライブ設定導入後はこの静的既定を外す。
+ * Static default assignment (baseline): rotation = volume ±.
+ * `sensor-bindings` cascade (a layer without them falls through to the one
+ * below), so putting them on layer_0 makes them the default for every layer and
+ * the keymap can override just the layers it cares about. torabo-encoder-live
+ * replaces this whole property with its router behavior when the runtime
+ * encoder config is in the build (later overlay wins).
+ *
+ * Path reference, not &layer_0: the keymap declares the layer as a node NAME,
+ * not a label, so there is nothing for &layer_0 to resolve to.
  */
-/* Path reference, not &layer_0: the keymap declares the layer as a node NAME,
- * not a label, so there is nothing for &layer_0 to resolve to. */
 &{/keymap/layer_0} {
-    sensor-bindings = <&inc_dec_kp C_VOL_UP C_VOL_DN>;
+    sensor-bindings = <TORABO_ENC_BINDING_STD TORABO_ENC_BINDING_EXT>;
 };
