@@ -936,3 +936,94 @@ CMake/ビルド時の自動整合チェックは追加していない（PLAN の
 - **torabo-studio 側 `toraboCaps.ts` のパスコメント更新**（§2 内に記載）:
   フェーズ1のディレクトリ移動を反映していない。torabo-studio リポジトリ側の変更は
   本フェーズのスコープ外。
+
+---
+
+## 14. スニペット名と DTS define（2026-09-19 統合）
+
+### 14.1 契約
+
+**スニペット名は公開 API です。** 利用者の `build.yaml` に literal で書かれ、
+`firmware-builder` が生成します。Kconfig シンボル（§7）と同じ扱いで、
+
+- **名前の削除・改名は破壊的変更**。旧名のままビルドすると「未知の snippet」で
+  west/cmake が落ちる（黙って別物が焼けるわけではないので、事故としては軽い）。
+- **`-DTORABO_*` の意味の変更は、名前の改名よりタチが悪い破壊的変更**。値は
+  `build.yaml` の `cmake-args` に数値で書かれるため、意味を変えるとビルドは通ったまま
+  **別のハード構成の FW が焼ける**。ビット割当・値域は凍結扱いとし、増やすときは
+  「未使用の値を足す」だけにすること。
+
+### 14.2 define 一覧（凍結）
+
+| define | 置き場 | 値域 | 意味 |
+|---|---|---|---|
+| `TORABO_ENC_SLOTS` | `input-encoder` | 1–15 ビットマスク | 1 STD / 2 EXT / 4 PSTD / 8 PEXT。EC11 が載っているスロット。4/8 は central の受け口（ノードは `status=disabled`、`sensors` だけ okay）|
+| `TORABO_ROT_BTN_STD` | `torabo-rot-btn` | 0 / 1 / 2 | 自分側 標準FFC の押しSW（P0.19）。0 なし / 1 central 直付け / 2 peripheral split（reg 2）|
+| `TORABO_ROT_BTN_EXT` | 〃 | 0 / 1 / 2 | 自分側 拡張FPC の押しSW。split は reg **3** |
+| `TORABO_ROT_BTN_PSTD` | 〃 | 0 / 1 | central 受け口（相手の標準FFC、reg 2）|
+| `TORABO_ROT_BTN_PEXT` | 〃 | 0 / 1 | central 受け口（相手の拡張FPC、reg 3）|
+| `TORABO_ROT_BTN_EXT_PIN` | 〃 | 29 / 31 | 拡張の押しSWピン。29 = EC11（実測 2026-09-06）／ 31 = 公式ダイヤル（**未実測**。ビルダーは出さない）|
+| `TORABO_PAD_EXT_ROLE` | `input-trackpad-ext` | 1 / 2 | 1 central ローカル（listener 同梱）／ 2 peripheral split |
+| `TORABO_PAD_EXT_REG` | 〃 | 0 / 1 | `ROLE=2` の split スロット。**1 は受け口 snippet が無いので現状ビルダーは出さない** |
+| `TORABO_PAD_EXT_KIND` | 〃 | 1 / 2 | 1 公式 mini パッド ／ 2 自作 00ref/v2（現状 init blob は同値＝no-op）|
+| `TORABO_TP_LIVE` | `torabo-trackpad-live` | 1–3 ビットマスク | 1 central の拡張パッド（device-id 1）／ 2 split 受け（device-id 0）|
+| `TORABO_RESERVED_LAYERS` | `torabo-reserved-layers` | 0–10 | 予約レイヤー枚数（既存）|
+| `TORABO_RL_KEYS` | 〃 | 44/45/49/50/52/53/57/58/66/67/71/72 | 1レイヤーのキー数。素の S/M/L に 4方向スイッチ +5、公式ダイヤル +1 |
+
+スロット符号とビット割当の実体は `dts/slots/torabo-slots.dtsi`（全統合 snippet が
+`#include <slots/torabo-slots.dtsi>` で取り込む。**角括弧 include 必須** — 相対パスだと
+2 本同時適用で ninja が `multiple rules generate` で落ちる）。
+
+⚠ `DTS_EXTRA_CPPFLAGS` は CMake の**リスト**です。区切りは**セミコロン**、値は二重引用符で
+囲むこと。空白で繋ぐと全体が 1 要素＝ cpp の引数 1 個になり、**先頭の `-D` しか効きません**
+（ビルドは通り、残りは先頭 define の値の一部になる）。
+
+### 14.3 旧 → 新 対応表
+
+| 旧 snippet | 新 snippet | 足す define |
+|---|---|---|
+| `input-encoder` | `input-encoder` | `-DTORABO_ENC_SLOTS=1` |
+| `input-encoder-ext` | `input-encoder` | `-DTORABO_ENC_SLOTS=2` |
+| `input-encoder-recv` | `input-encoder` | `-DTORABO_ENC_SLOTS=4` |
+| `input-encoder-ext-recv` | `input-encoder` | `-DTORABO_ENC_SLOTS=8` |
+| `torabo-encoder-btn-local` | `torabo-rot-btn` | `-DTORABO_ROT_BTN_STD=1` |
+| `torabo-encoder-btn-local-ext` | `torabo-rot-btn` | `-DTORABO_ROT_BTN_EXT=1;-DTORABO_ROT_BTN_EXT_PIN=29` |
+| `torabo-encoder-btn-split` | `torabo-rot-btn` | `-DTORABO_ROT_BTN_STD=2` |
+| `torabo-encoder-btn-split-ext` | `torabo-rot-btn` | `-DTORABO_ROT_BTN_EXT=2;-DTORABO_ROT_BTN_EXT_PIN=29` ⚠ split スロットが reg 2 → **reg 3** に変わる |
+| `torabo-encoder-btn-recv` | `torabo-rot-btn` | `-DTORABO_ROT_BTN_PSTD=1` |
+| （main に無かった）`-recv-ext` | `torabo-rot-btn` | `-DTORABO_ROT_BTN_PEXT=1` |
+| `input-trackpad-ext` | `input-trackpad-ext` | `-DTORABO_PAD_EXT_ROLE=1;-DTORABO_PAD_EXT_REG=0;-DTORABO_PAD_EXT_KIND=1` |
+| `input-trackpad-ext-split` | `input-trackpad-ext` | `-DTORABO_PAD_EXT_ROLE=2;-DTORABO_PAD_EXT_REG=0;-DTORABO_PAD_EXT_KIND=1` |
+| `input-trackpad-ext-split-reg1` | `input-trackpad-ext` | `-DTORABO_PAD_EXT_ROLE=2;-DTORABO_PAD_EXT_REG=1`（central 側に `torabo-split-recv` を対で置く）|
+| `input-trackpad-ext-diy` | `input-trackpad-ext` | `-DTORABO_PAD_EXT_KIND=2`（後段に重ねるのをやめる）|
+| `torabo-trackpad-live-ext` | `torabo-trackpad-live` | `-DTORABO_TP_LIVE=1` |
+| `torabo-trackpad-live-split` | `torabo-trackpad-live` | `-DTORABO_TP_LIVE=2` |
+| 上記2本の併用 | `torabo-trackpad-live` | `-DTORABO_TP_LIVE=3`（1本にまとまる）|
+| （旧方式に無かった: split reg1 のライブ設定） | `torabo-trackpad-live` | `-DTORABO_TP_LIVE=4`（device 2）|
+| `input-split-listener-reg1` | `torabo-split-recv` | `-DTORABO_SPLIT_RECV_REGS=2` |
+
+`build.yaml` は手書きせず、必ず
+[firmware-builder](https://tak-2025.github.io/torabo-tsuki_ext_FW/) の生成物で置き換えてください。
+
+### 14.4 移行の段階
+
+- **段階 1（2026-09-19、このコミット）**: 新方式を追加。旧 snippet
+  （`input-encoder-ext` / `-recv` / `-ext-recv` / `input-trackpad-ext-split` / `-diy` /
+  `torabo-encoder-btn-*` / `torabo-trackpad-live-*`）は**そのまま残っており、従来どおり
+  ビルドできます**。`reg1` の双子 2 本だけはファイルごと削除し、**統合方式で置き換えました**
+  （2026-09-20）: peripheral 側は `input-trackpad-ext` ＋ `-DTORABO_PAD_EXT_REG=1`、
+  central 側は新 snippet `torabo-split-recv` ＋ `-DTORABO_SPLIT_RECV_REGS=2`。
+  これで「ダブルボール＋ダブル拡張パッド」（peripheral の半身にボール＋拡張パッドの2台）が
+  作れます。⚠ 同じ半身に `input-split` が2本ある構成は fork zmk（tak-2025/dev、52fe6d1
+  以降）が必須です（上流 zmk では2本目が購読されず無反応になります）。
+  `input-encoder` と `input-trackpad-ext` は中身が新方式になりましたが、**define を
+  1つも渡さなければ従来と完全に同じ devicetree を出します**（段階 1 限定の互換既定値）。
+- **段階 2（予定）**: 旧 snippet を削除し、`input-encoder` / `input-trackpad-ext` の
+  互換既定値も外して「define 無し = `#error`」にします。
+
+### 14.5 既定値と `#error` の方針
+
+統合 snippet は組合せ爆発を抱えるため、**既定値を推測しません**（`torabo-rot.dtsi` の
+「既定値を持たせてハンドビルドを救う」方針とは逆）。`torabo-rot-btn` と
+`torabo-trackpad-live` は define が無ければ `#error` で止まります。`input-encoder` と
+`input-trackpad-ext` だけは段階 1 の互換のため既定値を持ちますが、値域外は `#error` です。

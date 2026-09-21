@@ -2,7 +2,12 @@
 
 > 作成: 2026-07-11（Fable モデルで全空間を整理 → Opus レビュー済み）／
 > 更新: 2026-08-29（§5 のバックログ4件がすべて実装済みになったため、`*` = MISSING 表記を解消）／
-> 2026-09-19（§6 に 4方向スイッチを追加。§1〜§5 の 144 構成の外側の 5 個目の標準モジュール）。
+> 2026-09-19（§6 に 4方向スイッチを追加。§1〜§5 の 144 構成の外側の 5 個目の標準モジュール）／
+> 2026-09-19（スニペット統合: 役割ごとの snippet 名を廃し、1本の snippet ＋ `-DTORABO_*` define に
+> 置き換えた。**構成の数と分類は変えていない** — 変わったのは「どう書くか」だけ。§0 のトークン表に
+> defines 列を足したので、§4 の 144 行はそのまま読める。§7 に公式ダイヤルを追加）／
+> 2026-09-20（reg=1 の受け口を**統合方式で復活**: 新 snippet `torabo-split-recv` ＋
+> `-DTORABO_SPLIT_RECV_REGS=2`。Group 5 / Group 8 の 24 構成が戻り、**再び 144/144**）。
 > ビルダー UI のバリデーション＋buildability ロジックの **実装 source-of-truth**。
 >
 > **現状: 144 構成すべてが BUILDABLE-NOW です。** 以下の表に残る `MISSING` / `*` 付きトークン・
@@ -20,23 +25,32 @@ Authoritative enumeration of every valid hardware configuration for the torabo-t
 **Snippet tokens** — かつて `*` を付けていたものも **すべて実装済み**（2026-08 時点）。`*` は
 以下の表・tier 列に歴史的記録として残っています。
 
-| Token | Snippet | Status |
-|---|---|---|
-| `base` | `studio-rpc-usb-uart` + `split-central` (central side, always) | EXISTING |
-| `tb` | `input-trackball` | EXISTING |
-| `tpS` | `input-trackpad-mini` | EXISTING |
-| `tpX` | `input-trackpad-ext` (central; listener built in) | EXISTING |
-| `lst` | `input-listener` (central-local pointing device) | EXISTING |
-| `spl0` | `input-split` (hardcoded reg=<0>) | EXISTING |
-| `rcv0` | `input-split-listener` (hardcoded reg=<0>) | EXISTING |
-| `tpXspl` | `input-trackpad-ext-split` — split-export of extension trackpad（peripheral 側。listener を持たず `zmk,input-split` reg=0 で central へ転送。central は既存 `rcv0` で受ける）| **EXISTING**（2026-07-12 実装, 未実機検証）|
-| `spl1` / `rcv1` | reg=<1> twins。peripheral 側は `input-trackpad-ext-split-reg1`（拡張パッドを reg=1 で出す）、central 側は `input-split-listener-reg1` | **EXISTING**（実装済, 未実機検証。2個目の pointing が拡張パッドである前提のため、汎用 `input-split` reg=1 は用意していない）|
-| `encS` | `input-encoder` (standard-FFC EC11 回転; central 自身に載る場合はローカル。peripheral に載る場合は central に `encRecv` を併用) | **EXISTING**（2026-07-11 実装, 未実機検証）|
-| `encRecv` | `input-encoder-recv` (central 受け口: encoder device disabled + keymap-sensors ノードで LEN/index 確保。peripheral に標準エンコーダがある central 側に付ける) | **EXISTING**（2026-07-11 実装, 未実機検証）|
-| `encX` | `input-encoder-ext`（＋ central 受けの `input-encoder-ext-recv`）extension-FFC EC11; same split-sensor semantics | **EXISTING**（実装済, 未実機検証）|
-| `btn` | エンコーダ押しボタン。**`kscan-gpio-direct` ではなく input 経路**で実装した（キー位置を消費しないので transform / keymap は無改造）。配置別に `torabo-encoder-btn-local`(central P0.19) / `-local-ext`(central P0.29) / `-split`(periph P0.19) / `-split-ext`(periph P0.29) ＋ central 側の `torabo-encoder-btn-recv` | **EXISTING**（実装済, 未実機検証）|
-| `LED` | `torabo-led-live` (central; rule table + GATT, drives both sides) ＋ `torabo-led-ext-periph` (peripheral display side) | EXISTING |
-| `extRail` | `torabo-ext-rail` — gpio-hog that drives the extension power rail **P0.24 (/POW)** high, which is where the LED's common anode is fed from. Needed only on a half whose extension device is NOT a pad (a pad's driver raises the same pin via `power-gpios`; a hog there would collide) | **EXISTING**（2026-09-08 実装）|
+**2026-09-19 のスニペット統合以降、トークンは「snippet 名」ではなく「snippet ＋ define」を指します。**
+下の表の defines 列が、そのトークンが `build.yaml` の `cmake-args:` に足す `-D` です
+（区切りは **セミコロン**。`-DDTS_EXTRA_CPPFLAGS="-DA=1;-DB=2"`）。
+
+| Token | Snippet | defines | Status |
+|---|---|---|---|
+| `base` | `studio-rpc-usb-uart` + `split-central` (central side, always) | — | EXISTING |
+| `tb` | `input-trackball` | — | EXISTING |
+| `tpS` | `input-trackpad-mini` | — | EXISTING |
+| `tpX` | `input-trackpad-ext` (central; listener built in) | `-DTORABO_PAD_EXT_ROLE=1;-DTORABO_PAD_EXT_REG=0;-DTORABO_PAD_EXT_KIND=1` | EXISTING |
+| `lst` | `input-listener` (central-local pointing device) | — | EXISTING |
+| `spl0` | `input-split` (hardcoded reg=<0>) | — | EXISTING |
+| `rcv0` | `input-split-listener` (hardcoded reg=<0>) | — | EXISTING |
+| `tpXspl` | `input-trackpad-ext`（peripheral 側。listener を持たず `zmk,input-split` で central へ転送。central は `rcv0` で受ける）| `-DTORABO_PAD_EXT_ROLE=2;-DTORABO_PAD_EXT_REG=0;-DTORABO_PAD_EXT_KIND=1` | EXISTING（実機検証済 2026-09-05）|
+| `tpXdiy` | `input-trackpad-ext`（自作 00ref/v2 パッド。init blob だけ差し替え）| 上記 ＋ `-DTORABO_PAD_EXT_KIND=2` | EXISTING（現状 blob は公式と同値＝no-op）|
+| `spl1` | `input-trackpad-ext`（peripheral 側・2台目。旧 `input-trackpad-ext-split-reg1`）| `-DTORABO_PAD_EXT_ROLE=2;-DTORABO_PAD_EXT_REG=1;-DTORABO_PAD_EXT_KIND=1` | EXISTING（2026-09-20 統合方式で復活・未実機検証）|
+| `rcv1` | `torabo-split-recv`（central 受け口・reg 1。旧 `input-split-listener-reg1`）。⚠ 同じ半身に `input-split` が2本ある構成は fork zmk（tak-2025/dev、52fe6d1 以降）が必須 | `-DTORABO_SPLIT_RECV_REGS=2` | EXISTING（2026-09-20 新規・未実機検証）|
+| `encS` | `input-encoder`（標準FFC の EC11。central 自身に載るならローカル、peripheral に載るなら central 側に受け口ビットを立てる）| 物理側 `-DTORABO_ENC_SLOTS=1` ／ central 受け口 `=4` | EXISTING（実機検証済 2026-09-06）|
+| `encX` | `input-encoder`（拡張FPC の EC11。同じ snippet、ビットが違うだけ）| 物理側 `-DTORABO_ENC_SLOTS=2` ／ central 受け口 `=8` | EXISTING（実機検証済 2026-09-06）|
+| `encRecv` / `encXRecv` | 旧 `input-encoder-recv` / `-ext-recv`。**`encS` / `encX` に吸収**（デバイスは `status=disabled`、`sensors` だけ okay にして keymap-sensors の LEN と sensor_index を central に確保する）| `-DTORABO_ENC_SLOTS=4`（標準）/ `=8`（拡張）。標準＋拡張の両方なら `=12` の1本 | EXISTING |
+| `btn` | `torabo-rot-btn` — 回転デバイスの押しSW。**`kscan-gpio-direct` ではなく input 経路**（キー位置を消費しないので transform / keymap は無改造）。旧 6 本（`torabo-encoder-btn-local` / `-local-ext` / `-split` / `-split-ext` / `-recv` / `-recv-ext`）を 1 本に統合 | central 直付け `-DTORABO_ROT_BTN_STD=1`(P0.19) / `_EXT=1`(P0.29) ／ peripheral `=2`（split reg 2 / 3）／ central 受け口 `-DTORABO_ROT_BTN_PSTD=1` / `_PEXT=1`。使わないスロットも `=0` で必ず出す | EXISTING（実機検証済 2026-09-06）|
+| `tpLive` | `torabo-trackpad-live` — トラックパッドのライブ設定。旧 `torabo-trackpad-live-ext` / `-split` を 1 本に統合。listener を張り替えるので `tpX` / `rcv0` / `rcv1` より**後**に置く | ビットマスク `-DTORABO_TP_LIVE=1`（central の拡張パッド・device 1）/ `2`（split reg0・device 0。reg0 がボールなら立てない）/ `4`（split reg1・device 2）。例: 両パッド `=3`、ダブルボール＋ダブル拡張パッド `=5` | EXISTING |
+| `encLive` | `torabo-encoder-live` — 回転のライブ設定（central のみ）。`encS`/`encX` の静的 `sensor-bindings` をルーター behavior に差し替える | — | EXISTING |
+| `LED` | `torabo-led-live` (central; rule table + GATT, drives both sides) ＋ `torabo-led-ext-periph` (peripheral display side) | — | EXISTING |
+| `extRail` | `torabo-ext-rail` — gpio-hog that drives the extension power rail **P0.24 (/POW)** high, which is where the LED's common anode is fed from. Needed only on a half whose extension device is NOT a pad (a pad's driver raises the same pin via `power-gpios`; a hog there would collide) | — | **EXISTING**（2026-09-08 実装）|
+| `dial` / `dialSplit` | `input-hires-dial` / `split-input-hires-dial` — 公式の高分解能ダイヤル。**config リポジトリの `feat/input-hires-dial` ブランチ側の snippet**（ext_FW には同梱しない）。§7 | — | EXISTING（config リポ側）|
 
 **Tier codes:** `BN` = BUILDABLE-NOW · `ENC` = needs-encoder-FW · `PEXT` = needs-peripheral-extension-FW · `REG1` = needs-reg1-twin. Tiers combine (`ENC+PEXT` etc.).
 **⚠ 2026-08-29 現在、`ENC` / `PEXT` / `REG1` の依存はすべて実装済みで、実効的には全 144 構成が `BN` です。** 以下の tier 列は当時の記録です。
@@ -107,13 +121,13 @@ Every (device × connector × role) cell. "Central adds" = fragments that go on 
 | Trackball | extension | any | **INVALID** (no SPI on extension) | — | n/a |
 | Mini pad | standard | central | `tpS` + `lst` | — | EXISTING |
 | Mini pad | standard | peripheral | `tpS` + `spl0` | `rcv0` | EXISTING |
-| Mini pad | extension | central | `tpX` — listener built in | — | EXISTING |
-| Mini pad | extension | peripheral | `tpXspl` (slot 0) / `tpXspl1` = `input-trackpad-ext-split-reg1` (slot 1) | `rcv0` if slot 0, `rcv1` = `input-split-listener-reg1` if slot 1 | EXISTING（未実機検証）|
-| Encoder | standard | central | `encS` + `encLive` + `btn` = `torabo-encoder-btn-local` (P0.19) | — | EXISTING（実機検証済 2026-09-06）|
-| Encoder | standard | peripheral | `encS` (split sensor) + `btn` = `torabo-encoder-btn-split` (P0.19) | `encRecv` = `input-encoder-recv`（§0; sensor-index/LEN reservation on the central。No reg slot: ZMK relays sensors natively）＋ `encLive` ＋ `torabo-encoder-btn-recv` | EXISTING（未実機検証）|
-| Encoder | extension | central | `encX` + `encLive` + `btn` = `torabo-encoder-btn-local-ext` (P0.29) | — | EXISTING（実機検証済 2026-09-06）|
-| Encoder | extension | peripheral | `encX` (split sensor) + `btn` = `torabo-encoder-btn-split-ext` (P0.29) | `encXRecv` = `input-encoder-ext-recv` ＋ `encLive` ＋ `torabo-encoder-btn-recv` | EXISTING（未実機検証）|
-| — 2nd peripheral pointing dev — | ext pad | peripheral | `tpXspl1` instead of a second `spl0` | `rcv1` | EXISTING（未実機検証）|
+| Mini pad | extension | central | `tpX` = `input-trackpad-ext` `-DTORABO_PAD_EXT_ROLE=1` — listener built in | — | EXISTING |
+| Mini pad | extension | peripheral | `tpXspl` = `input-trackpad-ext` `-DTORABO_PAD_EXT_ROLE=2;-DTORABO_PAD_EXT_REG=0` | `rcv0` | EXISTING（実機検証済）|
+| Encoder | standard | central | `input-encoder` `-DTORABO_ENC_SLOTS=1` + `encLive` + `torabo-rot-btn` `-DTORABO_ROT_BTN_STD=1` (P0.19) | — | EXISTING（実機検証済 2026-09-06）|
+| Encoder | standard | peripheral | `input-encoder` `-DTORABO_ENC_SLOTS=1` (split sensor) + `torabo-rot-btn` `-DTORABO_ROT_BTN_STD=2` (P0.19 → split reg 2) | `input-encoder` `-DTORABO_ENC_SLOTS=4`（sensor-index/LEN reservation on the central。No reg slot: ZMK relays sensors natively）＋ `encLive` ＋ `torabo-rot-btn` `-DTORABO_ROT_BTN_PSTD=1` | EXISTING（実機検証済 2026-09-06）|
+| Encoder | extension | central | `input-encoder` `-DTORABO_ENC_SLOTS=2` + `encLive` + `torabo-rot-btn` `-DTORABO_ROT_BTN_EXT=1;-DTORABO_ROT_BTN_EXT_PIN=29` | — | EXISTING（実機検証済 2026-09-06）|
+| Encoder | extension | peripheral | `input-encoder` `-DTORABO_ENC_SLOTS=2` (split sensor) + `torabo-rot-btn` `-DTORABO_ROT_BTN_EXT=2;-DTORABO_ROT_BTN_EXT_PIN=29` (P0.29 → split reg **3**) | `input-encoder` `-DTORABO_ENC_SLOTS=8` ＋ `encLive` ＋ `torabo-rot-btn` `-DTORABO_ROT_BTN_PEXT=1` | EXISTING（未実機検証）|
+| — 2nd peripheral pointing dev — | ext pad | peripheral | `spl1` = `input-trackpad-ext` `-DTORABO_PAD_EXT_ROLE=2;-DTORABO_PAD_EXT_REG=1`（標準FFC 側の ball/pad が reg 0 を取っているとき）| `rcv0` ＋ `rcv1` = `torabo-split-recv` `-DTORABO_SPLIT_RECV_REGS=2` | EXISTING（2026-09-20 統合方式・未実機検証。fork zmk 必須）|
 
 > **§2 の補足（2026-08-29）** — エンコーダのライブ設定 `torabo-encoder-live` は、回転が
 > central・peripheral どちらにあっても **central に1つだけ**載ります（ストア／GATT／回転ルーターは
@@ -121,7 +135,18 @@ Every (device × connector × role) cell. "Central adds" = fragments that go on 
 > `torabo-encoder-btn-recv` で受けます。実装の正は `index.html` の `buildModel()` です。
 
 **Reg-slot assignment rule (peripheral pointing devices only; encoders never consume a slot):**
-standard-connector pointing device → reg <0>; extension pad → reg <0> if the standard slot holds no pointing device, else reg <1>. どちらのスロットも実装済みです。
+standard-connector pointing device → reg <0>; extension pad → reg <0>（標準スロットに pointing が無いとき）。
+extension pad → reg <1>（標準スロットにも pointing があるとき）。
+**reg <1> は 2026-09-19 にいったん廃止したが、2026-09-20 に統合方式で復活**
+（peripheral = `input-trackpad-ext` `-DTORABO_PAD_EXT_REG=1` ／ central = `torabo-split-recv`
+`-DTORABO_SPLIT_RECV_REGS=2`。旧 `input-trackpad-ext-split-reg1` / `input-split-listener-reg1`
+のファイルは復活させない）。回転デバイスの
+押しSW は reg <2>（標準FFC）／ reg <3>（拡張FPC）を使う — pointing より**必ず先**に devicetree へ出すこと。
+
+> ⚠ **同じ半身に `input-split` が2本ある構成は fork zmk（tak-2025/dev、52fe6d1 以降）が必須。**
+> 上流 zmk は GATT 探索の途中で接続パラメータを書き換えるため、MTU 23 のまま2本目の
+> characteristic が購読されず、そのポインティングがビルドは通ったまま無反応になります
+> （真因確定 2026-09-06）。
 
 ---
 
@@ -370,15 +395,20 @@ All 12 rows are tier `ENC`; deps = {E-std, E-ext} regardless of right side (righ
 | 1b | エンコーダ押しボタン | `torabo-encoder-btn-local` / `-local-ext` / `-split` / `-split-ext` ＋ central 受けの `-recv`。**`kscan-gpio-direct` ではなく input 経路**で実装したため、当初案にあった transform への1キー追加は**不要**になった | ✅ 実装済（未実機検証）|
 | 1c | 拡張FFCエンコーダ | `input-encoder-ext` ＋ `input-encoder-ext-recv`（P0.17/21、ボタン P0.29）| ✅ 実装済（回転・ボタンとも右 central で実機検証済 2026-09-06）|
 | 2 | 周辺拡張パッドの split エクスポート | `input-trackpad-ext-split`（reg=0）。central は既存 `input-split-listener` で受ける | ✅ 実装済（2026-07-12、未実機検証）|
-| 3 | reg=<1> 版 | `input-trackpad-ext-split-reg1`（peripheral の2個目 pointing）＋ `input-split-listener-reg1`（central 受け）。2個目の pointing は必ず拡張パッドなので、汎用 `input-split` の reg=1 版は作っていない | ✅ 実装済（未実機検証）|
+| 3 | reg=<1> 版 | 旧 `input-trackpad-ext-split-reg1` ＋ `input-split-listener-reg1` は **2026-09-19 に削除**。**2026-09-20 に統合方式で復活**: peripheral 側は `input-trackpad-ext` ＋ `-DTORABO_PAD_EXT_REG=1`、central 側は新 snippet **`torabo-split-recv`** ＋ `-DTORABO_SPLIT_RECV_REGS=2`（reg 0 の受け口は config リポの `input-split-listener` のまま＝所有者を1つに保つ）。ライブ設定は `torabo-trackpad-live` の `TORABO_TP_LIVE` bit 4（device 2）。Group 5 / Group 8 の 24 構成が復帰し **144/144** に戻った | ✅ 実装済（2026-09-20、未実機検証。fork zmk 必須）|
 
 > ※ これらの snippet は当初 fork 側（`torabo-tsuki-config/snippets/`）に置いていたが、
 > fork 側の更新対象を増やさないため **2026-08-15 に `torabo-tsuki_ext_FW/snippets/` へ移設**した。
 
 Notes:
 
-- 現在の未解決事項は **実装**ではなく **実機検証**です。特に reg=1 の二重ポインティング・
-  拡張FFCエンコーダが未確認。拡張LEDのライブ設定は実機検証済み。
+- **2026-09-20**: 「144/144 BUILDABLE-NOW」に**戻りました**。2026-09-19 に reg=1 の双子を
+  削除した時点で Group 5（左 = B/P、行 49–60）と Group 8（左 = P/P、行 85–96）の 24 構成が
+  ビルド不可になりましたが、統合方式（`input-trackpad-ext` `-DTORABO_PAD_EXT_REG=1` ＋
+  `torabo-split-recv` `-DTORABO_SPLIT_RECV_REGS=2`）で受け口を用意したので、いまは
+  ビルダーも err を出しません（fork zmk 必須の notice は出ます）。
+- 現在の未解決事項は **実装**ではなく **実機検証**です。特に拡張FFCエンコーダの peripheral 側・
+  PEXT 受け口が未確認。拡張LEDのライブ設定は実機検証済み。
 - Orthogonal, no backlog impact: extender FPC vs FPC+LED, central-side choice (pure left/right label swap)。
 - **左 central 構成**はコード上の半身依存が無い一方、検証は右 central ビルドのみ。
 
@@ -464,3 +494,68 @@ composite の `col-offset` が決まるため、**左右どちらの標準コネ
 
 - 実機未検証（P0.19/18/16/20 の実配線、LEFT = UP+DOWN 2本組み合わせの意味）。
 - S / M サイズでの `chosen zmk,physical-layout`（素の dtsi は L 固定）。
+
+---
+
+## 7. 公式の高分解能ダイヤル（`input-hires-dial`、2026-09-19 追加）
+
+### 7.1 何者か
+
+sekigon 公式の `zmk-driver-hires-dial` を使う光学ダイヤル。**snippet は config リポジトリの
+`feat/input-hires-dial` ブランチ側**（`snippets/input-hires-dial/` と
+`snippets/split-input-hires-dial/`）にあり、ext_FW には同梱しません（§6 と同じ線引き）。
+ext_FW 側の役割は「ビルダーが選択肢として提示し、正しい `build.yaml` / `west.yml` を出す」ことだけです。
+
+ext_FW 独自の回転機構（`torabo-dial` 系・ダイヤルタブ）とは**別物で、排他**です。main（公開）が
+扱うダイヤルはこの公式方式だけです。
+
+### 7.2 配線とキー数
+
+| 項目 | 値 |
+|---|---|
+| バス | `i2c0` @ `0x75`（標準FFC。トラックボール/ミニパッド/EC11 と排他）|
+| MOTION | P0.20 |
+| POW | P0.08 |
+| 押しSW | **P0.19** — `zmk,kscan-gpio-direct` ＋ `kscan-composite` で matrix の row5/col5 に**1キー増える** |
+| 回転 | `zmk,keymap-sensors`（sensor_index 0）。割当は Studio の**キーマップ**編集のみ |
+
+押しSWが1キー増えるため、物理レイアウトのキー数は **L 66→67 / M 52→53 / S 44→45**。
+4方向スイッチ（+5）と同時なら **72 / 58 / 50**。`torabo-reserved-layers` の
+`-DTORABO_RL_KEYS` はこの 12 値を受け付けます。
+
+⚠ キー数が増えるのは**両方の半身**です。`input-hires-dial` と `split-input-hires-dial` の
+どちらも `snippet.yml` で `DTS_EXTRA_CPPFLAGS: -DTORABO_TSUKI_LP_INPUT_HIRES_DIAL` を足すので、
+適用された側の物理レイアウトが広がります。ダイヤルが peripheral にある構成では central に
+`split-input-hires-dial` が載るので両方とも +1 になり、ダイヤルが central にある構成では
+central だけが +1 になります（peripheral は自分の matrix しか持たないので追加は不要）。
+
+### 7.3 Validation rules
+
+1. **config リポジトリが `feat/input-hires-dial` のときだけ選べる**。ビルダーの
+   「config リポジトリの種類」が `master` なら選択肢に出さず、state に残っていても err。
+2. 標準コネクタ専用・キーボード全体で **1個**まで。
+3. **EC11 ロータリーエンコーダとは併用不可** — どちらも `/sensors`（`zmk,keymap-sensors`）を
+   張るのでノードが衝突する。
+4. 4方向スイッチとは共存可（別々の半身に載せる。キー数は +6）。
+
+### 7.4 Snippet composition
+
+| ダイヤルの位置 | その半身 | 相手の半身 |
+|---|---|---|
+| peripheral | `input-hires-dial` | central に `split-input-hires-dial` |
+| central | `input-hires-dial` | なし |
+
+`chosen zmk,kscan` を触るので、ext_FW の snippet より**先**に置きます。
+
+### 7.5 conf / west.yml への出力
+
+- `CONFIG_TORABO_SLOT_{LEFT,RIGHT}_STD=4`（`TORABO_CAPS_SLOT_DIAL`）
+- `config/west.yml` に `- name: zmk-driver-hires-dial` / `remote: sekigon-gonnoc` / `revision: master`
+- `build.yaml` の `cmake-args` に `-DTORABO_RL_KEYS=<67|53|45|72|58|50>`（予約レイヤーを使う場合）
+
+### 7.6 未確認事項
+
+- 実機未検証（main 側の公式方式としては未フラッシュ）。
+- `master` config リポでの 4方向スイッチ: 相手側レイアウト snippet が無いため、ビルダーは
+  「4方向は central 側のみ」に制限します（peripheral に載せると central のレイアウトが
+  合わなくなる）。この制限自体も実機未検証です。

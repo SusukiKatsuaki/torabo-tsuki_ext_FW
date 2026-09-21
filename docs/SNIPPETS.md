@@ -19,6 +19,26 @@ fork 側にスニペットのファイルをコピーする必要はありませ
 | `boards/shields/torabo_tsuki_lp/<central shield>.conf` | 予約レイヤー枚数・デバイス名など、ビルダーが出したときだけ |
 | `config/west.yml` | 初回のみ（モジュール参照と、zmk 本体／ドライバの fork 指定） |
 
+### スニペット名 ＋ `-DTORABO_*`（2026-09-19〜）
+
+「どのコネクタに、どの役割で載っているか」は **スニペット名ではなく define** で表します
+（以前は `input-encoder` / `-ext` / `-recv` / `-ext-recv` のように役割ごとに名前が分かれて
+いました）。値は `build.yaml` の `cmake-args` で渡します:
+
+```yaml
+    cmake-args: -DDTS_EXTRA_CPPFLAGS="-DTORABO_ENC_SLOTS=1;-DTORABO_ROT_BTN_STD=2;-DTORABO_ROT_BTN_EXT=0;-DTORABO_ROT_BTN_PSTD=0;-DTORABO_ROT_BTN_PEXT=0"
+```
+
+⚠ 区切りは **セミコロン**、値は二重引用符で囲む。`DTS_EXTRA_CPPFLAGS` は CMake の
+*リスト*なので、空白で繋ぐと全体が 1 引数になり **先頭の `-D` しか効きません**（ビルドは
+通ってしまいます）。
+
+⚠ 同じスニペットを 1 ビルドに 2 回は当てられません。「標準にも拡張にも載っている」は
+ビットマスク 1 値（`-DTORABO_ENC_SLOTS=3`）で表します。
+
+define の全一覧・値の意味・**旧スニペット名からの対応表**は
+[`../docs/COMPATIBILITY.md` §14](COMPATIBILITY.md) に。
+
 ⚠ `torabo-rpc-tunnel` を載せる構成（＝ビルダーが出す構成すべて）は、**zmk 本体も fork
 （`tak-2025/zmk` の `dev`）に差し替える**必要があります。トンネルの RPC subsystem は
 zmk 本体側にあり、上流 v0.3 には存在しないためです。ビルダーの `config/west.yml` 出力が
@@ -37,8 +57,8 @@ west が Malformed manifest で落ちます）。この fork の `app/west.yml` 
 | `torabo-combos` | 機能 | central | ダイナミックコンボ（NVS＋BLEライブ編集） | keymap に `zmk,combos` を置かない |
 | `torabo-trackball` | 機能 | central | トラックボール設定＋オートマウスレイヤー。listener を `ztc_pointer`/`ztc_temp_layer` に差し替え | — |
 | `torabo-trackpad-config` | 機能 | central | トラックパッド設定の**ストア＋GATT のみ**（入力経路の差し替えなし） | 実挙動は別 overlay 依存 |
-| `torabo-trackpad-live-ext` | 機能＋配線 | central | 右拡張パッド（device 1）のライブ設定。`tp_pointer`/`tp_keys` を配線 | 土台に `input-trackpad-ext` |
-| `torabo-trackpad-live-split` | 機能＋配線 | central | split で届く反対側パッド（device 0）のライブ設定 | 相手側に `input-trackpad-ext-split` |
+| `torabo-trackpad-live` | 機能＋配線 | central | パッドのライブ設定。`-DTORABO_TP_LIVE=` **1** 自分の拡張パッド（device 1）/ **2** split reg0 で届く相手側パッド（device 0）/ **4** split reg1 で届く相手側の2台目＝拡張パッド（device 2）のビットマスク。`tp_pointer`/`tp_keys` を配線 | 土台に `input-trackpad-ext` / `input-split-listener` / `torabo-split-recv`。**それらより後**に置く |
+| ~~`torabo-trackpad-live-ext` / `-split`~~ | — | — | **旧名（段階1では残置）**。`torabo-trackpad-live` に統合 | → `TORABO_TP_LIVE` |
 | `torabo-trackpad` | 機能（固定） | central | ライブ設定なしの**固定 overlay** トラックパッド（音量/スクロール層をハードコード） | 土台に `input-trackpad-ext` |
 | `torabo-encoder-live` | 機能 | central | ロータリーエンコーダのライブ設定（回転 behavior＋ボタン processor） | ボタン配線スニペットと併用 |
 | `torabo-led-live` | 機能 | central | 拡張LED をルール表で左右別に設定。両LEDを制御し peripheral 分を split で押し込む | 相手側に `torabo-led-ext-periph` |
@@ -48,20 +68,14 @@ west が Malformed manifest で落ちます）。この fork の `app/west.yml` 
 | `torabo-caps` | 機能（裏方） | central | 機能記述子。FW が構成を自己申告し、アプリがタブを出し分ける | — |
 | `torabo-live-feed` | 機能（裏方） | central | 押下キー/レイヤーを BLE NOTIFY で配信（Torabo-Float 用オーバーレイ） | — |
 | `torabo-rpc-tunnel` | 機能（裏方） | central | 独自設定を Studio RPC にも流す汎用トンネル。**USB 接続でも全タブが使える** | — |
-| `input-trackpad-ext` | 配線 | パッド側 | 拡張トラックパッドの I2C1 土台（IQS7211E＋スクロール慣性） | — |
-| `input-trackpad-ext-diy` | 配線 | パッド側 | 上記の DIY 版（別 init シンボル）。`input-trackpad-ext` の上に重ねる。firmware-builder からは生成されません（ビルダーは公式 init のみ対応） | `input-trackpad-ext` |
-| `input-trackpad-ext-split` | 配線 | peripheral | 拡張パッドを peripheral 側に繋ぎ split で送る土台 | — |
-| `input-trackpad-ext-split-reg1` | 配線 | peripheral | 上記の split レジスタ1版 | — |
-| `input-split-listener-reg1` | 配線 | central | peripheral の**2個目**の pointing（reg=1）を受ける。reg=0 版と併用 | 相手に `input-trackpad-ext-split-reg1` |
-| `input-encoder` | 配線 | エンコーダ側 | 標準FFC の EC11 回転。sensor 経路なので keymap の `sensor-bindings` で割当 | peripheral に載せたら central に `input-encoder-recv` |
-| `input-encoder-ext` | 配線 | エンコーダ側 | 同上の拡張FFC版 | peripheral に載せたら central に `input-encoder-ext-recv` |
-| `input-encoder-recv` | 配線 | central | peripheral の標準FFCエンコーダを受ける（device は disabled、sensor index/LEN のみ確保） | 相手に `input-encoder` |
-| `input-encoder-ext-recv` | 配線 | central | 同上の拡張FFC版 | 相手に `input-encoder-ext` |
-| `torabo-encoder-btn-local` | 配線 | central | エンコーダ押しボタン（central・P0.19） | `torabo-encoder-live` |
-| `torabo-encoder-btn-local-ext` | 配線 | central | エンコーダ押しボタン（central・P0.29＝拡張） | `torabo-encoder-live` |
-| `torabo-encoder-btn-split` | 配線 | peripheral | エンコーダ押しボタン（peripheral・P0.19）を split 中継 | central に `-recv` |
-| `torabo-encoder-btn-split-ext` | 配線 | peripheral | 同上（P0.29＝拡張） | central に `-recv` |
-| `torabo-encoder-btn-recv` | 配線 | central | split 中継されたボタンを central 側で受ける（input-split reg 2） | 相手に `-split*` |
+| `input-trackpad-ext` | 配線 | パッド側 | 拡張トラックパッド（IQS7211E＋スクロール慣性）。`-DTORABO_PAD_EXT_ROLE=1` central ローカル（listener 同梱）/ `=2` peripheral split。`_REG=0|1` split スロット。`_KIND=1` 公式 mini / `=2` 自作 | `ROLE=2` の相手側に `input-split-listener` |
+| ~~`input-trackpad-ext-split` / `-split-reg1` / `-diy`~~ | — | — | **旧名**（`-split` は段階1では残置、`-split-reg1` は削除済）。`input-trackpad-ext` に統合 | → `TORABO_PAD_EXT_*`（reg1 は `_REG=1` ＋ central に `torabo-split-recv`）|
+| `torabo-split-recv` | 配線 | central | peripheral が split で出す pointing の受け口。`-DTORABO_SPLIT_RECV_REGS=` **1** reg0（config リポの `input-split-listener` と同じ物なのでビルダーは出さない）/ **2** reg1（2台目＝相手の拡張パッド）のビットマスク | reg0 の受け口（`input-split-listener`）より後、`torabo-trackpad-live` より前 |
+| ~~`input-split-listener-reg1`~~ | — | — | **旧名（2026-09-19 に削除）**。`torabo-split-recv` に統合 | → `TORABO_SPLIT_RECV_REGS=2` |
+| `input-encoder` | 配線 | 両側 | EC11 回転（sensor 経路なので keymap の `sensor-bindings` で割当）。`-DTORABO_ENC_SLOTS=` **1** 自分側の標準FFC / **2** 自分側の拡張FPC / **4** 相手の標準FFC を central で受ける / **8** 相手の拡張FPC（OR 可）| 相手が peripheral なら central にも同じ snippet を受け口ビットで |
+| ~~`input-encoder-ext` / `-recv` / `-ext-recv`~~ | — | — | **旧名（段階1では残置）**。`input-encoder` に統合 | → `TORABO_ENC_SLOTS` |
+| `torabo-rot-btn` | 配線 | 両側 | 回転デバイスの押しSW。`-DTORABO_ROT_BTN_STD=`0/1/2（なし/central 直付け P0.19/peripheral split reg 2）、`_EXT=`0/1/2（拡張。ピンは `_EXT_PIN=29`、split は reg 3）、`_PSTD=`0/1・`_PEXT=`0/1（central 受け口）。**4つとも必ず書く** | central 側は `torabo-encoder-live`。**pointing の split より先に置く** |
+| ~~`torabo-encoder-btn-local(-ext)` / `-split(-ext)` / `-recv`~~ | — | — | **旧名（段階1では残置）**。`torabo-rot-btn` に統合 | → `TORABO_ROT_BTN_*` |
 | `torabo-led-ext-periph` | 配線 | peripheral | peripheral 側の拡張LED。ルールは持たず central の描画を受ける | central に `torabo-led-live` |
 | `torabo-ext-rail` | 配線 | 任意（LEDのある半身） | 拡張レール **P0.24 (/POW)** を gpio-hog で上げっぱなしにする。LED のアノード電源 | **拡張パッドと同居禁止**（パッドの `power-gpios` と衝突） |
 | `torabo-logdiag` | ユーティリティ | 任意 | 起動ログ取りこぼし対策（大バッファ＋ログ処理遅延）。zmk-usb-logging と併用 | — |
@@ -75,10 +89,10 @@ BLE でライブ編集する機能は、それぞれ暗号化 GATT サービス�
 - **`torabo-macros`** — `&dmac N` で呼ぶ NVS 保存マクロ。中身は Studio の「マクロ」タブから BLE 書き込み（再フラッシュ不要）。`&dmac` はレンジ metadata 付きなので、キーへの割当も Studio 上で完結する（keymap の手編集は不要）。
 - **`torabo-combos`** — キー位置の同時押しで behavior を発火するコンボを NVS 保存＋ライブ編集。位置コンボの唯一の所有者なので、keymap に `zmk,combos` ノードを置かないこと（二重所有になる）。
 - **`torabo-trackball`** — レイヤー/軸ごとの move/scroll/向き/速度と temp-layer（オートマウスレイヤー）をライブ設定。pointing listener を `ztc_pointer` / `ztc_temp_layer` に差し替える。fail-open なので不正設定でも動きが止まらない。
-- **`torabo-trackpad-config`** — トラックパッド設定のストアと GATT だけを有効化（入力経路は差し替えない）。ライブ配線込みで使うなら `torabo-trackpad-live-*` を使う。
-- **`torabo-trackpad-live-ext` / `-live-split`** — トラックパッドのライブ設定＋入力配線。`-ext` は右拡張パッド（device 1）、`-split` は split 経由で届く反対側パッド（device 0）。v2 ワイヤは1 MTU を超えうるので prepared write（`CONFIG_BT_ATT_PREPARE_COUNT`）も有効化。
+- **`torabo-trackpad-config`** — トラックパッド設定のストアと GATT だけを有効化（入力経路は差し替えない）。ライブ配線込みで使うなら `torabo-trackpad-live` を使う。
+- **`torabo-trackpad-live`** — トラックパッドのライブ設定＋入力配線。ビットマスク `-DTORABO_TP_LIVE=` **1** が自分の拡張パッド（device 1・`&pointing_listener_ext` を張り替え）、**2** が split reg0 で届く相手側パッド（device 0・`&pointing_device_split_listener`）、**4** が split reg1 で届く相手側の2台目＝拡張パッド（device 2・`&pointing_device_split_listener_1`）。OR して使う（両パッド＝`3`、ダブルボール＋ダブル拡張パッド＝`5`）。reg0 がボールの構成ではビット 2 を立てない（ボールはトラックボール側の経路）。device 番号ごとに `CONFIG_ZMK_TRACKPAD_CONFIG_DEV<n>_META` が要る（ビルダーが同時に出す）。listener を張り替えるので、**`input-trackpad-ext` / `input-split-listener` / `torabo-split-recv` より後**に置くこと。v2 ワイヤは1 MTU を超えうるので prepared write（`CONFIG_BT_ATT_PREPARE_COUNT`）も有効化。旧 `torabo-trackpad-live-ext` / `-split` の統合版（旧名は段階1のあいだ残置）。
 - **`torabo-trackpad`** — ライブ設定を使わない固定 overlay 版。レイヤー2＝音量、レイヤー3＝縦スクロール等をハードコード。
-- **`torabo-encoder-live`** — ロータリーエンコーダのレイヤーごとの CW/CCW/押し込みをライブ割当。回転は sensor 経路・ボタンは input 経路に乗るため keymap 編集は不要。**ボタン配線スニペットと必ず併用**（§4）。
+- **`torabo-encoder-live`** — ロータリーエンコーダのレイヤーごとの CW/CCW/押し込みをライブ割当。回転は sensor 経路・ボタンは input 経路に乗るため keymap 編集は不要。**`torabo-rot-btn` と必ず併用**（§4）。
 - **`torabo-led-live`** — 拡張LED を「Xが起きたら色C・パターンP」のルール表で左右別に設定。central が全ルールを保持し、自分のLEDを駆動しつつ peripheral 分を split で押し込む。`CONFIG_ZMK_HID_INDICATORS` も有効化（Caps Lock 表示用）。
 - **`torabo-timing`** — キーの「効き」を決める数値をライブ調整。`&mt`（mod_tap）と `&lt`（layer_tap）の tapping-term / flavor / quick-tap / require-prior-idle と positional 系（hold-trigger-key-positions ほか）、および matrix kscan のデバウンス（press/release）。設定は**ノード単位**なので、`&mt` を使う全キーにまとめて効きます。tak-2025/zmk fork の `<zmk/torabo_timing.h>` フック（`__weak`＝既定は従来動作）に強実装を与える形なので、このスニペットを外せば挙動は完全に元通り。デバウンスは相手側に **`torabo-timing-split`** を付ければ左右両方に効きます（付けない場合は central 側のみ）。
 - **`torabo-timing-split`** — `torabo-timing` の相方で、**peripheral 行に付けます**。キースキャンは各半身がローカルに回すため、これが無いと central に書いたデバウンス値は反対側に届きません。受け側だけの薄いスニペットで、保存も設定画面も持ちません（central が接続のたびに送り直すので、正は常に1つ）。リンクが繋がるまでの数秒だけ、この半身は devicetree の値で走ります。
@@ -106,22 +120,68 @@ BLE でライブ編集する機能は、それぞれ暗号化 GATT サービス�
 デバイスをハードに繋ぐだけの overlay。単体では機能になりません。
 
 ### トラックパッドの土台
-- **`input-trackpad-ext`** — 拡張トラックパッド（IQS7211E）を I2C1（SDA P0.17 / SCL P0.21）で接続。スクロール慣性込み。
-- **`input-trackpad-ext-diy`** — 上記の DIY 版（別 init シンボルを使う）。`input-trackpad-ext` の上に重ねる。
-  firmware-builder からは生成されません（ビルダーは公式 init のみ対応。使う場合は手で `build.yaml` に足してください）。
-- **`input-trackpad-ext-split` / `-split-reg1`** — 拡張パッドを peripheral 側に繋ぎ split で central へ送る土台。
+- **`input-trackpad-ext`** — 拡張トラックパッド（IQS7211E）を I2C1（SDA P0.17 / SCL P0.21 / RDY P0.31 / POW P0.24）で接続。スクロール慣性込み。役割と種別は define で選びます:
 
-### エンコーダのボタン配線
-エンコーダの**回転**は `torabo-encoder-live` が扱い、**押しボタン**はこの配線スニペットが GPIO を定義します。トポロジーで使い分け:
+  | define | 値 | 意味 |
+  |---|---|---|
+  | `TORABO_PAD_EXT_ROLE` | 1 | central 側。listener 同梱でそのまま動く |
+  | | 2 | peripheral 側。listener を持たず `zmk,input-split` で central へ送る（central は `input-split-listener`）|
+  | `TORABO_PAD_EXT_REG` | 0 | split スロット 0（`ROLE=2` のときだけ意味を持つ）|
+  | | 1 | split スロット 1。同じ半身に標準FFCのボール/パッドもある「2台構成」用。**central 側は `torabo-split-recv` に `-DTORABO_SPLIT_RECV_REGS=2`** を付けて受ける。⚠ 同じ半身に `input-split` が2本ある構成は fork zmk（tak-2025/dev、52fe6d1 以降）が必須 |
+  | `TORABO_PAD_EXT_KIND` | 1 | 公式 mini パッド（`mini_trackpad_iqs7211e_init`）|
+  | | 2 | 自作 00ref/v2 パッド。現状 blob は公式と同値＝no-op（Azoteq ツールで生成したら差し替える）|
 
-| ボタンの位置 | ピン | 使うスニペット | central 側で必要 |
-|---|---|---|---|
-| central | P0.19 | `torabo-encoder-btn-local` | — |
-| central（拡張） | P0.29 | `torabo-encoder-btn-local-ext` | — |
-| peripheral | P0.19 | `torabo-encoder-btn-split` | `torabo-encoder-btn-recv` |
-| peripheral（拡張） | P0.29 | `torabo-encoder-btn-split-ext` | `torabo-encoder-btn-recv` |
+  旧 `input-trackpad-ext-split`（段階1では残置）/ `-split-reg1`（削除済）/ `-diy`（残置）はこれに統合されました。
 
-peripheral 側にボタンがある場合だけ、central に `torabo-encoder-btn-recv`（split 受信）を足します。
+- **`torabo-split-recv`** — central 側の受け口。peripheral が `zmk,input-split` で出す
+  pointing を受けます。どのスロットを受けるかはビットマスクで指定します:
+
+  | define | 値 | 意味 |
+  |---|---|---|
+  | `TORABO_SPLIT_RECV_REGS` | 1 | reg 0。**config リポジトリの `input-split-listener` と同じノード**なので、ビルダーはこのビットを出しません（reg 0 の所有者を1つに保つ）。ext_FW だけで完結させたいときの逃げ道 |
+  | | 2 | reg 1。peripheral に pointing が2台ある構成（標準FFC のボール/パッド ＋ 拡張パッド）の2台目。旧 `input-split-listener-reg1` と同じノード名・同じ input-processors |
+
+  順序は `input-split-listener`（reg 0）→ `torabo-split-recv`（reg 1）→
+  `torabo-trackpad-live`。回転デバイスの押しSW（reg 2/3）は `torabo-rot-btn` が受け、
+  **pointing より先**に置きます。
+
+  > ⚠ **同じ半身に `input-split` が2本ある構成は fork zmk が必須**（tak-2025/dev、52fe6d1 以降）。
+  > 上流 zmk は GATT 探索の途中で接続パラメータを書き換えるため、MTU 23 のまま2本目の
+  > characteristic が購読されず、そのポインティングが**ビルドは通ったまま**無反応になります
+  > （真因確定 2026-09-06）。ビルダーの `west.yml` 出力は既に `tak-2025` remote の
+  > `revision: dev` を指しています。
+
+### エンコーダの回転配線
+- **`input-encoder`** — EC11（`alps,ec11` ＋ `zmk,keymap-sensors`）。ZMK 標準の sensor 経路なので、torabo-tsuki 独自の機構ではありません。どのコネクタに載っているかは `-DTORABO_ENC_SLOTS` のビットで指定します:
+
+  | ビット | 値 | 意味 | ノード |
+  |---|---|---|---|
+  | STD | 1 | 自分側の標準FFC（A=P0.18 / B=P0.16）| `status="okay"` |
+  | EXT | 2 | 自分側の拡張FPC（A=P0.17 / B=P0.21）| `status="okay"` |
+  | PSTD | 4 | 相手側の標準FFC を central で受ける | `status="disabled"` ＋ `sensors` 枠だけ確保 |
+  | PEXT | 8 | 相手側の拡張FPC を central で受ける | 〃 |
+
+  OR して 1 本で表します（例: 標準＋拡張の 2 個なら `=3`）。peripheral に載せたら、
+  central 側にも同じ snippet を受け口ビット（4 / 8）で載せてください — `sensor_index` は
+  グローバルなので、両半身で本数と並びが一致している必要があります。
+
+### 回転デバイスのボタン配線
+**回転**は `torabo-encoder-live` が扱い、**押しSW**は `torabo-rot-btn` が GPIO を定義します。
+1 本で全トポロジーをカバーし、4 つの define で使い分けます（**使わないスロットも `=0` と明記**）:
+
+| ボタンの位置 | ピン | define | split スロット | central 側で必要 |
+|---|---|---|---|---|
+| central（標準） | P0.19 | `-DTORABO_ROT_BTN_STD=1` | — | — |
+| central（拡張） | P0.29 | `-DTORABO_ROT_BTN_EXT=1`（`_EXT_PIN=29`）| — | — |
+| peripheral（標準） | P0.19 | `-DTORABO_ROT_BTN_STD=2` | reg 2 | `-DTORABO_ROT_BTN_PSTD=1` |
+| peripheral（拡張） | P0.29 | `-DTORABO_ROT_BTN_EXT=2` | reg **3** | `-DTORABO_ROT_BTN_PEXT=1` |
+
+⚠ **`torabo-rot-btn` は pointing の snippet より前に置くこと。** ZMK の central は
+`zmk,input-split` を devicetree 順に購読するので、reg=0 の pointing が先に見つかると
+あとから来た reg=2 が購読されず、ボタンが一切届きません（実機確認 2026-09-06: 順を
+入れ替えただけで左のボタンが動いた）。
+
+⚠ `_EXT_PIN=31` は公式ダイヤルの押しSW用で **実測されていません**。ビルダーは出しません。
 
 ### LED（peripheral 側）
 - **`torabo-led-ext-periph`** — peripheral 側の拡張LED（GPIO P1.11/P1.10/P1.02）。ルールは持たず、central が `torabo-led-live` で描画した (色, パターン) を split で受けて光る。
@@ -139,8 +199,8 @@ peripheral 側にボタンがある場合だけ、central に `torabo-encoder-bt
 
 トラックパッド・エンコーダ・LED は、**機能スニペット単体では動きません**。物理配線とセットです。
 
-- **トラックパッド** = 土台（`input-trackpad-ext*`）＋ 機能（`torabo-trackpad` か `torabo-trackpad-live-*`）
-- **エンコーダ** = 回転（`torabo-encoder-live`）＋ ボタン配線（`torabo-encoder-btn-*`、split なら central に `-recv`）
+- **トラックパッド** = 土台（`input-trackpad-ext` ＋ `-DTORABO_PAD_EXT_*`）＋ 機能（`torabo-trackpad` か `torabo-trackpad-live` ＋ `-DTORABO_TP_LIVE`）
+- **エンコーダ** = 配線（`input-encoder` ＋ `-DTORABO_ENC_SLOTS`）＋ 回転のライブ設定（`torabo-encoder-live`、central のみ）＋ ボタン配線（`torabo-rot-btn` ＋ `-DTORABO_ROT_BTN_*`）
 - **拡張LED** = central（`torabo-led-live`）＋ peripheral 側があれば（`torabo-led-ext-periph`）＋ **拡張パッドが載っていない半身には `torabo-ext-rail`**（アノード電源 P0.24 を上げる者が他に居ないため）
 
 この組み合わせと左右の割り当ては構成ごとに変わります。手で間違えやすいので、迷ったら

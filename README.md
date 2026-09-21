@@ -88,6 +88,36 @@ Bluetooth での接続名、HW 構成、追加レイヤーの予約など、利�
 > トラックパッド・エンコーダ・LED は接続する物理デバイスや central/peripheral の配置で必要な overlay が変わります。
 > 手で選ぶ代わりに **[firmware-builder](https://tak-2025.github.io/torabo-tsuki_ext_FW/)（上記）** が構成に応じた正しいスニペットの組み合わせを生成します。
 
+### スニペットは「名前＋define」で構成を表します（2026-09-19〜）
+
+以前は役割ごとにスニペットが分かれていました（`input-encoder` / `-ext` / `-recv` /
+`-ext-recv` の 4 本など）。今は **1 本のスニペット ＋ `build.yaml` の `cmake-args` に渡す
+`-DTORABO_*`** で「どのコネクタに、どの役割で載っているか」を表します。
+
+```yaml
+  - board: bmp_boost
+    shield: torabo_tsuki_lp_left
+    snippet: "studio-rpc-usb-uart torabo-rot-btn input-encoder input-trackpad-ext torabo-timing-split"
+    cmake-args: -DDTS_EXTRA_CPPFLAGS="-DTORABO_ENC_SLOTS=1;-DTORABO_ROT_BTN_STD=2;-DTORABO_ROT_BTN_EXT=0;-DTORABO_ROT_BTN_PSTD=0;-DTORABO_ROT_BTN_PEXT=0;-DTORABO_PAD_EXT_ROLE=2;-DTORABO_PAD_EXT_REG=0;-DTORABO_PAD_EXT_KIND=1"
+```
+
+- 区切りは **セミコロン**、値は二重引用符で囲む（`DTS_EXTRA_CPPFLAGS` は CMake の
+  *リスト*で、空白で繋ぐと先頭の `-D` しか効きません）。
+- define の一覧・値の意味・**旧スニペット名からの対応表**は
+  [`docs/COMPATIBILITY.md` §14](docs/COMPATIBILITY.md) に。
+- `build.yaml` は手書きせず、ビルダーの生成物で丸ごと置き換えてください。
+
+### 回転デバイスの立ち位置
+
+- **EC11 ロータリーエンコーダ**（`input-encoder` ＋ `torabo-rot-btn`）は ZMK 標準の
+  sensor 経路（`alps,ec11` ＋ `zmk,keymap-sensors`）に乗る、ごく普通の構成です。
+  torabo-tsuki 独自の機構ではないので、この公開リポジトリが扱います。
+- **高分解能ダイヤル**は sekigon 公式の `zmk-driver-hires-dial` を使う方式のみを扱います。
+  スニペット本体（`input-hires-dial` / `split-input-hires-dial`）は config リポジトリの
+  `feat/input-hires-dial` ブランチ側にあり、この ext_FW には同梱しません。ビルダーで
+  「config リポジトリの種類」を `feat` にすると選択肢に出ます。回転・押下の割当は
+  **Torabo Studio のキーマップ編集**で行います（専用タブはありません）。
+
 ## ディレクトリ構成
 
 ```
@@ -96,6 +126,7 @@ torabo-tsuki_ext_FW/
 ├── Kconfig                  # 各機能サブディレクトリの Kconfig を読み込む
 ├── CMakeLists.txt           # 各機能を add_subdirectory（CONFIG でガード）
 ├── dts/                     # behavior / input_processor の binding と dtsi
+│   └── slots/                #   スロット符号・ビット割当・ピン番号（統合 snippet 共通）
 ├── features/                # 機能本体（1機能＝1サブディレクトリ・独立ビルド）
 │   ├── macros/              # カスタムマクロ（zmk_dynamic_keymap）
 │   ├── combos/              # ダイナミックコンボ（zmk_dynamic_combos）
