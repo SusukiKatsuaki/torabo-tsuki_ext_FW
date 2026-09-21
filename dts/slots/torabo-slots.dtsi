@@ -1,0 +1,96 @@
+/*
+ * torabo-slots.dtsi — slot codes, bit masks and connector pin numbers shared by
+ * the PARAMETERIZED snippets (PLAN-snippet-consolidation.md §2).
+ *
+ * HOW THIS FILE IS INCLUDED
+ * -------------------------
+ * ALWAYS with angle brackets:
+ *
+ *     #include <slots/torabo-slots.dtsi>
+ *
+ * never with a relative path. `zephyr/module.yml` puts `dts_root: .` on the DTS
+ * include path, so the angle form resolves to exactly one literal path. A
+ * relative include would enter the build under a second literal path when two
+ * snippets pull it in, and ninja fails with `multiple rules generate ...`
+ * (the same trap documented on the private rot/torabo-rot.dtsi).
+ *
+ * WHAT LIVES HERE
+ * ---------------
+ * Only preprocessor definitions — no devicetree nodes. The file is idempotent
+ * (include guard) so any number of snippets may pull it in.
+ *
+ * THE SLOT MODEL
+ * --------------
+ * A torabo-tsuki build sees four physical connector "slots":
+ *
+ *   STD   this half's  standard FFC   (A=P0.18 B=P0.16, push=P0.19, POW=P0.08)
+ *   EXT   this half's  extension FPC  (A=P0.17 B=P0.21, push=P0.29/31, POW=P0.24)
+ *   PSTD  the OTHER half's standard FFC  — only meaningful on the central
+ *   PEXT  the OTHER half's extension FPC — only meaningful on the central
+ *
+ * The codes 1/2/3/4 are the same numbers the private rot/torabo-rot.dtsi uses,
+ * so a build may carry both without a translation table. Where a snippet has to
+ * express "several slots at once" (the same snippet cannot be applied twice in
+ * one build) it takes a BIT MASK, 1 << (code - 1):
+ *
+ *   1 = STD   2 = EXT   4 = PSTD   8 = PEXT   (OR them together)
+ *
+ * WHY DEFINES AND NOT KCONFIG
+ * ---------------------------
+ * Zephyr preprocesses devicetree BEFORE Kconfig and does not hand autoconf.h to
+ * the DTS preprocessor, so `CONFIG_*` is always undefined (= 0) inside an
+ * overlay. Every switch below therefore arrives through
+ * `-DDTS_EXTRA_CPPFLAGS="-DTORABO_...=N;-DTORABO_...=N"` in build.yaml's
+ * cmake-args. The separator is a SEMICOLON: DTS_EXTRA_CPPFLAGS is a CMake list
+ * and each element becomes one cpp argument; joined with spaces only the first
+ * -D would take effect.
+ */
+
+#ifndef TORABO_SLOTS_DTSI_
+#define TORABO_SLOTS_DTSI_
+
+/* --- slot codes (same numbering as the private rot/torabo-rot.dtsi) -------- */
+#define TORABO_SLOT_STD    1
+#define TORABO_SLOT_EXT    2
+#define TORABO_SLOT_PSTD   3
+#define TORABO_SLOT_PEXT   4
+
+/* --- slot bit masks, 1 << (code - 1) -------------------------------------- */
+#define TORABO_SLOT_B_STD  1
+#define TORABO_SLOT_B_EXT  2
+#define TORABO_SLOT_B_PSTD 4
+#define TORABO_SLOT_B_PEXT 8
+#define TORABO_SLOT_B_ALL  15
+
+/* Population count of a 4-bit slot mask (how many slots a value names). */
+#define TORABO_SLOT_COUNT(m) (((m) & 1) + (((m) >> 1) & 1) + (((m) >> 2) & 1) + (((m) >> 3) & 1))
+
+/* --- per-slot roles (NOT a mask: one slot has exactly one role) ----------- */
+#define TORABO_ROLE_NONE   0
+#define TORABO_ROLE_LOCAL  1   /* device sits on THIS half, which is the central */
+#define TORABO_ROLE_SPLIT  2   /* device sits on THIS half, which is a peripheral */
+#define TORABO_ROLE_RECV   1   /* central-side receiving end (only value besides 0) */
+
+/* --- connector pin numbers (all on gpio0) --------------------------------- */
+/* standard FFC */
+#define TORABO_PIN_STD_ENC_A   18
+#define TORABO_PIN_STD_ENC_B   16
+#define TORABO_PIN_STD_BTN     19   /* push switch; P0.20 is IRQ/MOTION, NOT the push */
+/* extension FPC */
+#define TORABO_PIN_EXT_ENC_A   17
+#define TORABO_PIN_EXT_ENC_B   21
+#define TORABO_PIN_EXT_BTN_EC11 29  /* EC11 push on the extender = its MOTION line */
+#define TORABO_PIN_EXT_BTN_DIAL 31  /* hi-res dial push on the extender — NOT measured */
+#define TORABO_PIN_EXT_PAD_RDY 31
+#define TORABO_PIN_EXT_PAD_POW 24
+
+/* --- split `reg` slots (zmk,input-split unit addresses) -------------------- */
+/* 0 and 1 belong to pointing devices; the rotation push buttons take 2 and 3.
+ * These are documentation only: a unit address cannot be produced by a macro,
+ * so the snippets write the literal inside #if (see torabo-rot-btn). */
+#define TORABO_REG_POINTING_0  0
+#define TORABO_REG_POINTING_1  1
+#define TORABO_REG_ROT_BTN_STD 2
+#define TORABO_REG_ROT_BTN_EXT 3
+
+#endif /* TORABO_SLOTS_DTSI_ */
