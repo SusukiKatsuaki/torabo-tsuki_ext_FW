@@ -135,6 +135,7 @@ const wideSlice = fullScript.slice(wideStart, wideEnd);
 const wideHarness = new Function('CFG', `
   ${wideSlice}
   state.central = CFG.central;
+  if (CFG.configRepo) state.configRepo = CFG.configRepo;
   Object.assign(state.features, CFG.features);
   Object.assign(state.sides.left,  CFG.sides.left);
   Object.assign(state.sides.right, CFG.sides.right);
@@ -164,7 +165,18 @@ function blobCase(name, { central, sides, features }) {
     const sd = sides[s]; const ext = sd.ext === 'none' ? 'none' : sd.extDev;
     return n + (sd.std === 'pad' ? 1 : 0) + (ext === 'pad' ? 1 : 0);
   }, 0);
-  const dev = pads === 0 ? 0 : Math.min(4, Math.max(2, pads));
+  // FW の declared_ids()（config_state.c）が返す実際の wire 台数:
+  //   dev0 = peripheral の reg0（標準の ball/pad、無ければ拡張パッド）
+  //   dev1 = central の拡張パッド / dev2 = peripheral の reg1（2台目＝拡張パッド）
+  const periph = central === 'left' ? 'right' : 'left';
+  const devOf = (s, slot) => { const sd = sides[s]; return slot === 'std' ? sd.std : (sd.ext === 'none' ? 'none' : sd.extDev); };
+  const pPoint = ['std','ext'].filter(slot => slot === 'std'
+    ? ['ball','pad'].includes(devOf(periph,'std'))
+    : devOf(periph,'ext') === 'pad');
+  const declared = (pPoint.length > 0 ? 1 : 0) + (pPoint.length > 1 ? 1 : 0)
+                 + (devOf(central,'ext') === 'pad' ? 1 : 0);
+  const slots = Math.max(pads, declared);
+  const dev = slots === 0 ? 0 : Math.min(4, Math.max(2, slots));
   const tp = (features.trackpadlive && dev > 0) ? tpRead(dev, layers) : 0;
   const want = Math.max(tp, features.macros ? DM_READ_WIRE_LEN : 0);
   eq(out.est.max, want, `見積り最大 = max(tp ${tp}, macros ${features.macros ? DM_READ_WIRE_LEN : 0})`);
@@ -249,12 +261,23 @@ const CMAKE_ARGS_SIDES = {
     const parts = value.split(';');
     ok(!value.includes(' '), `;-separated, no spaces (got ${JSON.stringify(value)})`);
     ok(parts.every(x => x.startsWith('-D')), `every element is its own -D (got ${JSON.stringify(parts)})`);
-    ok(parts.includes('-DTORABO_RESERVED_LAYERS=10'), 'the reserved-layer count is its own element');
+  }
+  // The reserved-layer count rides on the CENTRAL entry only (the peripheral has
+  // no keymap). Since the 2026-09-19 consolidation the peripheral entry usually
+  // carries a cmake-args line too -- the slot defines -- so this can no longer be
+  // asserted for every line.
+  {
+    const centralEntry = out.build.split(/\n(?=  - board:)/).find(b => b.includes("torabo_tsuki_lp_right"));
+    const v = /cmake-args: -DDTS_EXTRA_CPPFLAGS="([^"]*)"/.exec(centralEntry)[1].split(";");
+    ok(v.includes('-DTORABO_RESERVED_LAYERS=10'), 'the reserved-layer count is its own element (central entry)');
+    ok(v.includes('-DTORABO_ENC_SLOTS=4'), 'the slot defines ride the same list (central receives the peripheral encoder)');
   }
 
   // Nothing to declare -> no cmake-args line at all, rather than an empty one.
+  // "Nothing" now means no reserved layers AND no slot device on either half.
   const bare = wideHarness({
-    central: 'right', sides: CMAKE_ARGS_SIDES,
+    central: 'right',
+    sides: { left: { std:'none', ext:'none', extDev:'none' }, right: { std:'ball', ext:'none', extDev:'none' } },
     features: { trackball:true, macros:true, combos:true, layers:false, layersN:0, trackpadlive:false, liveFeed:true },
   });
   ok(!bare.build.includes('cmake-args:'), 'no flags -> no cmake-args line');
@@ -298,7 +321,7 @@ function railCase(name, { central, sides, features, want }) {
     want: { right: true, left: false },
   });
   ok(out.sides.right.includes('torabo-led-live'), 'right: torabo-led-live is still there');
-  ok(out.sides.right.includes('input-encoder-ext'), 'right: input-encoder-ext is still there');
+  ok(out.sides.right.includes('input-encoder'), 'right: input-encoder (統合版) is still there');
 }
 
 // (b) same LED board, but the ext device is a PAD: the pad's power-gpios already
@@ -375,8 +398,9 @@ const confGet = (conf, key) => { const l = conf.split('\n').find(x => x.startsWi
 //     layout-only one, and both entries carry RL_KEYS=71 (L + 5).
 {
   console.log(`\n== 4-direction case: a) left periph switch4 + right central ball (L) ==`);
+  // 相手側レイアウト snippet (-central) は config リポが feat のときだけ存在する。
   const out = wideHarness({
-    central: 'right',
+    central: 'right', configRepo: 'feat',
     sides: { left:  { std:'switch4', ext:'led',  extDev:'pad' },
              right: { std:'ball',    ext:'none', extDev:'none' } },
     features: SW4_FEATURES,
@@ -385,7 +409,7 @@ const confGet = (conf, key) => { const l = conf.split('\n').find(x => x.startsWi
   ok(!out.sides.left.includes(SW4_LAYOUT), `left: does NOT also have ${SW4_LAYOUT}`);
   ok(out.sides.right.includes(SW4_LAYOUT), `right: has ${SW4_LAYOUT}`);
   ok(!out.sides.right.includes(SW4), 'right: does NOT have the kscan snippet');
-  ok(out.sides.left.indexOf(SW4) < out.sides.left.indexOf('input-trackpad-ext-split'),
+  ok(out.sides.left.indexOf(SW4) < out.sides.left.indexOf('input-trackpad-ext'),
      'left: the 4-direction snippet precedes the ext_FW input snippets');
   eq(out.keys, 71, 'L + 4-direction = 71 keys');
   eq(rlKeys(out.build), 71, 'build.yaml carries -DTORABO_RL_KEYS=71');
@@ -400,7 +424,7 @@ const confGet = (conf, key) => { const l = conf.split('\n').find(x => x.startsWi
 {
   console.log(`\n== 4-direction case: b) switch4 on the central half ==`);
   const out = wideHarness({
-    central: 'right',
+    central: 'right', configRepo: 'feat',
     sides: { left:  { std:'none',    ext:'none', extDev:'none' },
              right: { std:'switch4', ext:'none', extDev:'none' } },
     features: SW4_FEATURES,
@@ -450,6 +474,324 @@ const confGet = (conf, key) => { const l = conf.split('\n').find(x => x.startsWi
   ok(!out.sides.left.includes(SW4) && !out.sides.left.includes(SW4_LAYOUT), 'left: no 4-direction snippet');
   ok(!out.sides.right.includes(SW4) && !out.sides.right.includes(SW4_LAYOUT), 'right: no 4-direction snippet');
   ok(!out.west.includes('kscan-4-direction-switch'), 'west.yml says nothing about the kscan driver');
+}
+
+// ===========================================================================
+// スロット統合 snippet（2026-09-19）— snippet 名ではなく define が構成を決める
+//
+// 旧方式: 役割ごとに snippet があった（input-encoder-ext-recv など）。
+// 新方式: snippet は1本で、-DDTS_EXTRA_CPPFLAGS の define が中身を決める。
+//         ビルダーの出力が壊れると「ビルドは通るのに別のハードの FW が焼ける」ので、
+//         ここでは総当たりで (a) 旧 snippet 名が二度と出ないこと (b) 出る snippet が
+//         実在すること (c) 統合 snippet には必ず対応する define が付くこと
+//         (d) define と CONFIG_TORABO_SLOT_*（caps の申告）が矛盾しないこと を見る。
+// ===========================================================================
+import { readdirSync, existsSync } from 'node:fs';
+
+const MODULE_ROOT = join(HERE, '..', '..');
+const OWN_SNIPPETS = new Set(readdirSync(join(MODULE_ROOT, 'snippets'), { withFileTypes:true })
+  .filter(d => d.isDirectory() && existsSync(join(MODULE_ROOT, 'snippets', d.name, 'snippet.yml')))
+  .map(d => d.name));
+// config リポジトリ側にある snippet（ext_FW には同梱しない。§6 の線引き）。
+// input-hires-dial / -central は feat ブランチにしか無い。
+const CONFIG_REPO_SNIPPETS = new Set([
+  'studio-rpc-usb-uart', 'split-central',
+  'input-trackball', 'input-trackpad-mini', 'input-trackpad',
+  'input-listener', 'input-split', 'input-split-listener',
+  'kscan-4-direction-switch', 'kscan-4-direction-switch-central',
+  'input-hires-dial', 'split-input-hires-dial',
+]);
+// 2026-09-19 に統合・削除された snippet。ビルダーは二度とこの名前を出してはいけない。
+const RETIRED_SNIPPETS = [
+  'input-encoder-ext', 'input-encoder-recv', 'input-encoder-ext-recv',
+  'input-trackpad-ext-split', 'input-trackpad-ext-split-reg1', 'input-trackpad-ext-diy',
+  'input-split-listener-reg1',
+  'torabo-encoder-btn-local', 'torabo-encoder-btn-local-ext',
+  'torabo-encoder-btn-split', 'torabo-encoder-btn-split-ext',
+  'torabo-encoder-btn-recv', 'torabo-encoder-btn-recv-ext',
+  'torabo-trackpad-live-ext', 'torabo-trackpad-live-split',
+];
+// reg=1 の双子2本は実ファイルごと削除した（ユーザー指示 2026-09-19）。
+{
+  console.log(`\n== snippet 統合: 削除した snippet がディスクから消えている ==`);
+  for (const n of ['input-split-listener-reg1', 'input-trackpad-ext-split-reg1'])
+    ok(!OWN_SNIPPETS.has(n), `snippets/${n}/ は存在しない`);
+  for (const n of ['torabo-rot-btn', 'torabo-trackpad-live', 'input-encoder', 'input-trackpad-ext', 'torabo-split-recv'])
+    ok(OWN_SNIPPETS.has(n), `snippets/${n}/ が存在する`);
+  ok(existsSync(join(MODULE_ROOT, 'dts', 'slots', 'torabo-slots.dtsi')), 'dts/slots/torabo-slots.dtsi が存在する');
+}
+
+// 統合 snippet -> 必ず同じ entry に出ていなければならない define
+const REQUIRED_DEFINES = {
+  'input-encoder':        ['TORABO_ENC_SLOTS'],
+  'torabo-rot-btn':       ['TORABO_ROT_BTN_STD','TORABO_ROT_BTN_EXT','TORABO_ROT_BTN_PSTD','TORABO_ROT_BTN_PEXT'],
+  'input-trackpad-ext':   ['TORABO_PAD_EXT_ROLE','TORABO_PAD_EXT_REG','TORABO_PAD_EXT_KIND'],
+  'torabo-trackpad-live': ['TORABO_TP_LIVE'],
+  'torabo-split-recv':    ['TORABO_SPLIT_RECV_REGS'],
+};
+
+const matrixHarness = new Function('CFG', `
+  ${wideSlice}
+  state.central = CFG.central;
+  state.configRepo = CFG.configRepo;
+  Object.assign(state.features, CFG.features);
+  Object.assign(state.sides.left,  CFG.sides.left);
+  Object.assign(state.sides.right, CFG.sides.right);
+  const model = buildModel();
+  return { sides: model.sides, plan: model.plan, msgs: validate(model),
+           build: genBuildYaml(model), conf: genConf(model) };
+`);
+
+function entryDefines(build, shield){
+  const block = build.split(/\n(?=  - board:)/).find(b => b.includes("shield: " + shield));
+  const m = /cmake-args: -DDTS_EXTRA_CPPFLAGS="([^"]*)"/.exec(block || '');
+  const map = {};
+  if (m) for (const f of m[1].split(';')){ const kv = /^-D([A-Z0-9_]+)=(.*)$/.exec(f); if (kv) map[kv[1]] = kv[2]; }
+  return map;
+}
+
+{
+  console.log(`\n== snippet 統合: 総当たり（全デバイス組合せ × central 左右 × config リポ2種）==`);
+  const STD = ['none','ball','pad','encoder','switch4','dial'];
+  const EXT_BOARD = ['none','fpc','led'];
+  const EXT_DEV = ['none','pad','encoder'];
+  const FEAT = { trackball:true, macros:true, combos:true, layers:true, layersN:10, trackpadlive:true, liveFeed:true };
+  let total = 0, skipped = 0;
+  const bad = { retired:[], missing:[], defines:[], slotkind:[] };
+  for (const central of ['left','right'])
+  for (const configRepo of ['master','feat'])
+  for (const lStd of STD) for (const lBoard of EXT_BOARD) for (const lDev of (lBoard==='none'?['none']:EXT_DEV))
+  for (const rStd of STD) for (const rBoard of EXT_BOARD) for (const rDev of (rBoard==='none'?['none']:EXT_DEV)) {
+    const cfg = { central, configRepo, features:FEAT, sides:{
+      left:{ std:lStd, ext:lBoard, extDev:lDev }, right:{ std:rStd, ext:rBoard, extDev:rDev } } };
+    const out = matrixHarness(cfg);
+    // ビルダーがエラーを出す構成は「作れない構成」なので、出力の検査対象にしない。
+    if (out.msgs.some(m => m.k === 'err')) { skipped++; continue; }
+    total++;
+    const label = `${central}c/${configRepo} L=${lStd}/${lBoard}:${lDev} R=${rStd}/${rBoard}:${rDev}`;
+    for (const s of ['left','right']){
+      const snips = out.sides[s];
+      for (const n of snips){
+        if (RETIRED_SNIPPETS.includes(n) && bad.retired.length < 3) bad.retired.push(`${label}: ${n}`);
+        if (!OWN_SNIPPETS.has(n) && !CONFIG_REPO_SNIPPETS.has(n) && bad.missing.length < 3)
+          bad.missing.push(`${label}: ${n}`);
+      }
+      const defs = entryDefines(out.build, `torabo_tsuki_lp_${s}`);
+      for (const [snip, keys] of Object.entries(REQUIRED_DEFINES)){
+        const present = snips.includes(snip);
+        for (const k of keys){
+          const has = k in defs;
+          if (present !== has && bad.defines.length < 5)
+            bad.defines.push(`${label} [${s}]: ${snip}=${present} だが ${k}=${has}`);
+        }
+      }
+    }
+    // caps の SLOT_KIND と slotDefines は同じ sideDevices() から出ているので、
+    // 「エンコーダを申告した側には必ず対応するビットが立つ」が成り立つ。
+    const periph = central === 'left' ? 'right' : 'left';
+    const confGet2 = (key) => { const l = out.conf.split('\n').find(x => x.startsWith(key + '=')); return l ? l.slice(key.length+1) : undefined; };
+    for (const s of ['left','right']) for (const [slot, ownBit, recvBit] of [['STD',1,4],['EXT',2,8]]) {
+      const declared = confGet2(`CONFIG_TORABO_SLOT_${s.toUpperCase()}_${slot}`) === '9'; // 9 = encoder
+      const wired = s === central
+        ? !!(out.plan[s].encSlots & ownBit)
+        : (!!(out.plan[s].encSlots & ownBit) && !!(out.plan[central].encSlots & recvBit));
+      if (declared !== wired && bad.slotkind.length < 5)
+        bad.slotkind.push(`${label}: SLOT_${s}_${slot}=encoder(${declared}) vs ENC_SLOTS(${wired})`);
+    }
+  }
+  console.log(`  （検査 ${total} 構成 / ビルダーがエラーにした ${skipped} 構成は対象外）`);
+  ok(bad.retired.length === 0, `廃止した snippet 名が1つも出ない${bad.retired.length?' -- '+bad.retired.join(' | '):''}`);
+  ok(bad.missing.length === 0, `出力される snippet が全て実在する${bad.missing.length?' -- '+bad.missing.join(' | '):''}`);
+  ok(bad.defines.length === 0, `統合 snippet と define が必ず同時に出る${bad.defines.length?' -- '+bad.defines.join(' | '):''}`);
+  ok(bad.slotkind.length === 0, `caps の SLOT_KIND と TORABO_ENC_SLOTS が矛盾しない${bad.slotkind.length?' -- '+bad.slotkind.join(' | '):''}`);
+  ok(total > 500, `十分な数の構成を検査した（${total}）`);
+}
+
+// --- 代表構成の define を1つずつ突き合わせる ------------------------------
+function defCase(name, cfg, expect){
+  console.log(`\n== slotDefines: ${name} ==`);
+  const out = matrixHarness({ configRepo:'master', features:{ trackball:true, macros:true, combos:true, layers:true, layersN:10, trackpadlive:false, liveFeed:true }, ...cfg });
+  for (const [shieldSide, want] of Object.entries(expect)){
+    const defs = entryDefines(out.build, `torabo_tsuki_lp_${shieldSide}`);
+    for (const [k, v] of Object.entries(want)) eq(defs[k], v === null ? undefined : String(v), `${shieldSide}: ${k}`);
+  }
+  return out;
+}
+
+// 標準エンコーダが peripheral(左)、central(右) が受ける — 旧 input-encoder(-recv) ＋
+// torabo-encoder-btn-split / -recv の4本ぶん。
+defCase('標準エンコーダ = peripheral、central が受け口', {
+  central:'right', sides:{ left:{ std:'encoder', ext:'none', extDev:'none' }, right:{ std:'ball', ext:'none', extDev:'none' } },
+}, {
+  left:  { TORABO_ENC_SLOTS:1, TORABO_ROT_BTN_STD:2, TORABO_ROT_BTN_EXT:0, TORABO_ROT_BTN_PSTD:0, TORABO_ROT_BTN_PEXT:0, TORABO_ROT_BTN_EXT_PIN:null },
+  right: { TORABO_ENC_SLOTS:4, TORABO_ROT_BTN_STD:0, TORABO_ROT_BTN_EXT:0, TORABO_ROT_BTN_PSTD:1, TORABO_ROT_BTN_PEXT:0 },
+});
+
+// 拡張エンコーダが central 自身 — 旧 input-encoder-ext ＋ torabo-encoder-btn-local-ext。
+// 拡張の押しSWピンは実測済みの 29 だけを出す（31 はダイヤル用で未実測）。
+defCase('拡張エンコーダ = central 直付け', {
+  central:'right', sides:{ left:{ std:'none', ext:'none', extDev:'none' }, right:{ std:'ball', ext:'fpc', extDev:'encoder' } },
+}, {
+  right: { TORABO_ENC_SLOTS:2, TORABO_ROT_BTN_STD:0, TORABO_ROT_BTN_EXT:1, TORABO_ROT_BTN_PSTD:0, TORABO_ROT_BTN_PEXT:0, TORABO_ROT_BTN_EXT_PIN:29 },
+  left:  { TORABO_ENC_SLOTS:null, TORABO_ROT_BTN_STD:null },
+});
+
+// 拡張エンコーダが peripheral — central は PEXT 受け口（旧 input-encoder-ext-recv /
+// torabo-encoder-btn-recv-ext は main には存在すらしなかった役割）。
+defCase('拡張エンコーダ = peripheral、central が PEXT 受け口', {
+  central:'right', sides:{ left:{ std:'none', ext:'fpc', extDev:'encoder' }, right:{ std:'ball', ext:'none', extDev:'none' } },
+}, {
+  left:  { TORABO_ENC_SLOTS:2, TORABO_ROT_BTN_EXT:2, TORABO_ROT_BTN_EXT_PIN:29 },
+  right: { TORABO_ENC_SLOTS:8, TORABO_ROT_BTN_PEXT:1, TORABO_ROT_BTN_STD:0 },
+});
+
+// 実機構成: 左 peripheral = 標準エンコーダ＋拡張パッド、右 central = ボール＋拡張パッド。
+// ライブ設定は central 1本で両方（=3）を受け持つ。
+{
+  const out = defCase('実機（tako-custom）: 左 enc+pad / 右 ball+pad, ライブ設定ON', {
+    central:'right',
+    features:{ trackball:true, macros:true, combos:true, layers:true, layersN:10, trackpadlive:true, liveFeed:true },
+    sides:{ left:{ std:'encoder', ext:'led', extDev:'pad' }, right:{ std:'ball', ext:'led', extDev:'pad' } },
+  }, {
+    left:  { TORABO_ENC_SLOTS:1, TORABO_ROT_BTN_STD:2, TORABO_PAD_EXT_ROLE:2, TORABO_PAD_EXT_REG:0, TORABO_PAD_EXT_KIND:1, TORABO_TP_LIVE:null },
+    right: { TORABO_ENC_SLOTS:4, TORABO_ROT_BTN_PSTD:1, TORABO_PAD_EXT_ROLE:1, TORABO_PAD_EXT_REG:0, TORABO_TP_LIVE:3 },
+  });
+  // 順序: ボタンの split は pointing の split より前（実機 2026-09-06）
+  const L = out.sides.left;
+  ok(L.indexOf('torabo-rot-btn') < L.indexOf('input-trackpad-ext'),
+     'peripheral: torabo-rot-btn が input-trackpad-ext より前（split reg=2 を reg=0 より先に発見させる）');
+  // ライブ設定は listener を張り替えるので、listener を作る snippet より後
+  const R = out.sides.right;
+  ok(R.indexOf('torabo-trackpad-live') > R.indexOf('input-trackpad-ext'), 'central: torabo-trackpad-live は input-trackpad-ext より後');
+  ok(R.indexOf('torabo-trackpad-live') > R.indexOf('input-split-listener'), 'central: torabo-trackpad-live は input-split-listener より後');
+}
+
+// --- config リポジトリの種類（master / feat） -----------------------------
+{
+  console.log(`\n== config リポジトリ: master では公式ダイヤルを出さない ==`);
+  const base = { central:'right', features:{ trackball:true, macros:true, combos:true, layers:true, layersN:10, trackpadlive:false, liveFeed:true } };
+  const dialCfg = (configRepo) => matrixHarness({ ...base, configRepo,
+    sides:{ left:{ std:'dial', ext:'none', extDev:'none' }, right:{ std:'ball', ext:'none', extDev:'none' } } });
+
+  const m = dialCfg('master');
+  ok(m.msgs.some(x => x.k === 'err' && x.t.includes('公式ダイヤル')), 'master + ダイヤル -> エラー');
+
+  const f = dialCfg('feat');
+  ok(!f.msgs.some(x => x.k === 'err'), 'feat + ダイヤル -> エラーなし');
+  ok(f.sides.left.includes('input-hires-dial'), '左(peripheral): input-hires-dial');
+  ok(f.sides.right.includes('split-input-hires-dial'), '右(central): split-input-hires-dial');
+  ok(/-DTORABO_RL_KEYS=67/.test(f.build), 'L + 公式ダイヤル -> TORABO_RL_KEYS=67');
+  eq(f.conf.split('\n').find(l=>l.startsWith('CONFIG_TORABO_SLOT_LEFT_STD=')), 'CONFIG_TORABO_SLOT_LEFT_STD=4', 'caps: 左標準 = 4（ダイヤル）');
+
+  // ダイヤルが central に載る場合は peripheral には何も要らない
+  const fc = matrixHarness({ ...base, configRepo:'feat',
+    sides:{ left:{ std:'none', ext:'none', extDev:'none' }, right:{ std:'dial', ext:'none', extDev:'none' } } });
+  ok(fc.sides.right.includes('input-hires-dial'), 'central にダイヤル -> central に input-hires-dial');
+  ok(!fc.sides.left.includes('split-input-hires-dial'), 'central にダイヤル -> peripheral には何も足さない');
+
+  // 公式ダイヤルと EC11 エンコーダは /sensors を奪い合うので併用不可
+  const clash = matrixHarness({ ...base, configRepo:'feat',
+    sides:{ left:{ std:'dial', ext:'none', extDev:'none' }, right:{ std:'ball', ext:'fpc', extDev:'encoder' } } });
+  ok(clash.msgs.some(x => x.k === 'err' && x.t.includes('併用できません')), 'ダイヤル＋EC11 -> エラー');
+
+  // 4方向スイッチ + 公式ダイヤル = +6 キー
+  const both = matrixHarness({ ...base, configRepo:'feat',
+    sides:{ left:{ std:'dial', ext:'none', extDev:'none' }, right:{ std:'switch4', ext:'none', extDev:'none' } } });
+  ok(/-DTORABO_RL_KEYS=72/.test(both.build), 'L + 4方向 + 公式ダイヤル -> TORABO_RL_KEYS=72');
+}
+{
+  console.log(`\n== config リポジトリ: master では peripheral 側の4方向を弾く ==`);
+  const mk = (configRepo, sw4Side) => matrixHarness({ central:'right', configRepo,
+    features:{ trackball:true, macros:true, combos:true, layers:true, layersN:10, trackpadlive:false, liveFeed:true },
+    sides:{ left:{ std: sw4Side==='left'?'switch4':'none', ext:'none', extDev:'none' },
+            right:{ std: sw4Side==='right'?'switch4':'ball', ext:'none', extDev:'none' } } });
+  ok(mk('master','left').msgs.some(x=>x.k==='err' && x.t.includes('4方向')), 'master + peripheral(左)に4方向 -> エラー');
+  ok(!mk('master','right').msgs.some(x=>x.k==='err'), 'master + central(右)に4方向 -> OK');
+  ok(!mk('master','right').sides.left.includes('kscan-4-direction-switch-central'),
+     'master: 相手側レイアウト snippet は出さない');
+  ok(mk('feat','right').sides.left.includes('kscan-4-direction-switch-central'),
+     'feat: 相手側レイアウト snippet を出す');
+  ok(!mk('feat','left').msgs.some(x=>x.k==='err'), 'feat + peripheral に4方向 -> OK');
+}
+// ===========================================================================
+// 「ダブルボール＋ダブル拡張パッド」（ユーザー決定 2026-09-20）
+//
+// peripheral の半身にボール(標準FFC)＋拡張パッドの2台 → split の pointing が2本。
+// 2本目は reg=1 で、central 側は torabo-split-recv（-DTORABO_SPLIT_RECV_REGS=2）が
+// 受ける（reg=0 は config リポの input-split-listener のまま）。旧方式の
+// input-trackpad-ext-split-reg1 / input-split-listener-reg1 の置き換え。
+// ===========================================================================
+{
+  console.log(`\n== reg=1 統合方式: ダブルボール＋ダブル拡張パッド（central=右）==`);
+  const out = matrixHarness({ central:'right', configRepo:'master',
+    features:{ trackball:true, macros:true, combos:true, layers:true, layersN:10, trackpadlive:true, liveFeed:true },
+    sides:{ left:{ std:'ball', ext:'led', extDev:'pad' }, right:{ std:'ball', ext:'led', extDev:'pad' } } });
+  ok(!out.msgs.some(x => x.k === 'err'), 'エラーが出ない（2台構成が作れる）');
+  ok(out.msgs.some(x => x.k === 'notice' && x.t.includes('torabo-split-recv')), 'reg=1 の受け口を notice で説明する');
+  ok(out.msgs.some(x => x.k === 'notice' && x.t.includes('tak-2025/dev')), 'fork zmk が要る旨の notice が出る');
+
+  const L = out.sides.left, R = out.sides.right;
+  ok(L.includes('input-trackball') && L.includes('input-split'), 'peripheral: 標準ボールは input-trackball + input-split(reg0)');
+  ok(L.includes('input-trackpad-ext'), 'peripheral: 拡張パッドは input-trackpad-ext');
+  ok(L.indexOf('input-split') < L.indexOf('input-trackpad-ext'), 'peripheral: reg0 が reg1 より前');
+  ok(R.includes('input-split-listener'), 'central: reg0 は config リポの input-split-listener');
+  ok(R.includes('torabo-split-recv'), 'central: reg1 は torabo-split-recv');
+  ok(R.indexOf('input-split-listener') < R.indexOf('torabo-split-recv'), 'central: rcv0 -> rcv1 の順');
+  ok(R.indexOf('torabo-split-recv') < R.indexOf('torabo-trackpad-live'), 'central: ライブ設定は受け口より後（listener を張り替えるため）');
+  ok(!L.includes('torabo-split-recv'), 'peripheral には受け口を載せない');
+
+  const dl = entryDefines(out.build, 'torabo_tsuki_lp_left');
+  const dr = entryDefines(out.build, 'torabo_tsuki_lp_right');
+  eq(dl.TORABO_PAD_EXT_ROLE, '2', 'peripheral: PAD_EXT_ROLE=2（split）');
+  eq(dl.TORABO_PAD_EXT_REG,  '1', 'peripheral: PAD_EXT_REG=1（2台目）');
+  eq(dl.TORABO_SPLIT_RECV_REGS, undefined, 'peripheral: 受け口の define は出さない');
+  eq(dr.TORABO_SPLIT_RECV_REGS, '2', 'central: SPLIT_RECV_REGS=2（reg1 だけ。reg0 は config リポ側）');
+  eq(dr.TORABO_PAD_EXT_ROLE, '1', 'central: 自分の拡張パッドは ROLE=1');
+  eq(dr.TORABO_TP_LIVE, '5', 'central: TP_LIVE=5（central拡張パッド＋split reg1。reg0 のボールは対象外）');
+
+  const cget = (k) => { const l = out.conf.split('\n').find(x => x.startsWith(k + '=')); return l ? l.slice(k.length+1) : undefined; };
+  eq(cget('CONFIG_ZMK_TRACKPAD_CONFIG_DEV0_META'), String(1 | (1<<2) | (2<<4)), 'dev0 = 左・標準・ボール');
+  eq(cget('CONFIG_ZMK_TRACKPAD_CONFIG_DEV1_META'), String(2 | (2<<2) | (1<<4)), 'dev1 = 右・拡張・パッド');
+  eq(cget('CONFIG_ZMK_TRACKPAD_CONFIG_DEV2_META'), String(1 | (2<<2) | (1<<4)), 'dev2 = 左・拡張・パッド');
+}
+
+{
+  console.log(`\n== reg=1 統合方式: ダブルボール＋ダブル拡張パッド（central=左）==`);
+  const out = matrixHarness({ central:'left', configRepo:'master',
+    features:{ trackball:true, macros:true, combos:true, layers:true, layersN:10, trackpadlive:true, liveFeed:true },
+    sides:{ left:{ std:'ball', ext:'led', extDev:'pad' }, right:{ std:'ball', ext:'led', extDev:'pad' } } });
+  ok(!out.msgs.some(x => x.k === 'err'), 'エラーが出ない');
+  ok(out.sides.left.includes('torabo-split-recv'), 'central(左) が受け口を持つ');
+  ok(!out.sides.right.includes('torabo-split-recv'), 'peripheral(右) は持たない');
+  eq(entryDefines(out.build, 'torabo_tsuki_lp_left').TORABO_SPLIT_RECV_REGS, '2', 'central(左): SPLIT_RECV_REGS=2');
+  eq(entryDefines(out.build, 'torabo_tsuki_lp_right').TORABO_PAD_EXT_REG, '1', 'peripheral(右): PAD_EXT_REG=1');
+  const cget = (k) => { const l = out.conf.split('\n').find(x => x.startsWith(k + '=')); return l ? l.slice(k.length+1) : undefined; };
+  eq(cget('CONFIG_ZMK_TRACKPAD_CONFIG_DEV0_META'), String(2 | (1<<2) | (2<<4)), 'dev0 = 右・標準・ボール');
+  eq(cget('CONFIG_ZMK_TRACKPAD_CONFIG_DEV2_META'), String(2 | (2<<2) | (1<<4)), 'dev2 = 右・拡張・パッド');
+}
+
+{
+  console.log(`\n== reg=1 統合方式: peripheral が 標準パッド＋拡張パッド ==`);
+  const out = matrixHarness({ central:'right', configRepo:'master',
+    features:{ trackball:true, macros:true, combos:true, layers:true, layersN:10, trackpadlive:true, liveFeed:true },
+    sides:{ left:{ std:'pad', ext:'fpc', extDev:'pad' }, right:{ std:'ball', ext:'none', extDev:'none' } } });
+  ok(!out.msgs.some(x => x.k === 'err'), 'エラーが出ない');
+  const dr = entryDefines(out.build, 'torabo_tsuki_lp_right');
+  eq(dr.TORABO_SPLIT_RECV_REGS, '2', 'central: SPLIT_RECV_REGS=2');
+  eq(dr.TORABO_TP_LIVE, '6', 'central: TP_LIVE=6（split reg0 パッド＋split reg1 パッド。central 拡張は無し）');
+  eq(dr.TORABO_PAD_EXT_ROLE, undefined, 'central: 自分の拡張パッドは無いので PAD_EXT_* は出ない');
+}
+
+{
+  console.log(`\n== reg=1 統合方式: ライブ設定 OFF でも受け口は出る ==`);
+  const out = matrixHarness({ central:'right', configRepo:'master',
+    features:{ trackball:true, macros:true, combos:true, layers:true, layersN:10, trackpadlive:false, liveFeed:true },
+    sides:{ left:{ std:'ball', ext:'fpc', extDev:'pad' }, right:{ std:'ball', ext:'none', extDev:'none' } } });
+  ok(!out.msgs.some(x => x.k === 'err'), 'エラーが出ない');
+  ok(out.sides.right.includes('torabo-split-recv'), 'central: 受け口はライブ設定と独立して載る');
+  const dr = entryDefines(out.build, 'torabo_tsuki_lp_right');
+  eq(dr.TORABO_SPLIT_RECV_REGS, '2', 'central: SPLIT_RECV_REGS=2');
+  eq(dr.TORABO_TP_LIVE, undefined, 'central: ライブ設定 OFF なので TP_LIVE は出ない');
 }
 
 console.log(`\n---------------------------------------------`);

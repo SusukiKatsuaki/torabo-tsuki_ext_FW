@@ -98,6 +98,25 @@
     </div>
 
     <div class="card">
+      <h2>config リポジトリの種類</h2>
+      <div class="field">
+        <span>ブランチ</span>
+        <select id="cfgrepo" title="config リポジトリ（キーボード本体）のブランチ">
+          <option value="master">master（上流そのまま）</option>
+          <option value="feat">feat/input-hires-dial</option>
+        </select>
+      </div>
+      <div class="hint">
+        ext_FW は両方で動きます。違うのは「config リポ側にしか無い snippet」の有無です。
+        <b>feat</b> を選ぶと公式の高分解能ダイヤル（<code>input-hires-dial</code> /
+        <code>split-input-hires-dial</code>）が標準モジュールの選択肢に出て、4方向スイッチの
+        相手側レイアウト snippet（<code>kscan-4-direction-switch-central</code>）も使えます。
+        <b>master</b> では公式ダイヤルは選べず、4方向スイッチは central 側にしか載せられません
+        （peripheral に載せると central のレイアウトを +5 キーする snippet が要るため）。
+      </div>
+    </div>
+
+    <div class="card">
       <h2>デバイス名（Bluetooth / USB）</h2>
       <div class="field">
         <span>名前</span>
@@ -126,6 +145,7 @@
             <option value="pad">ミニトラックパッド</option>
             <option value="encoder">ロータリーエンコーダ</option>
             <option value="switch4">4方向スイッチ</option>
+            <option value="dial" class="opt-dial">高分解能ダイヤル（公式）</option>
           </select></div>
         <div class="field"><span>拡張基盤</span>
           <select class="ext-sel" data-side="left" title="左 拡張基盤">
@@ -150,6 +170,7 @@
             <option value="pad">ミニトラックパッド</option>
             <option value="encoder">ロータリーエンコーダ</option>
             <option value="switch4">4方向スイッチ</option>
+            <option value="dial" class="opt-dial">高分解能ダイヤル（公式）</option>
           </select></div>
         <div class="field"><span>拡張基盤</span>
           <select class="ext-sel" data-side="right" title="右 拡張基盤">
@@ -214,9 +235,7 @@ const other  = side => side === 'left' ? 'right' : 'left';
 const SNIP = {
   studio:'studio-rpc-usb-uart', splitCentral:'split-central',
   tb:'input-trackball', tpS:'input-trackpad-mini',
-  tpX:'input-trackpad-ext',
   lst:'input-listener', spl0:'input-split', rcv0:'input-split-listener',
-  liveExt:'torabo-trackpad-live-ext', liveSplit:'torabo-trackpad-live-split',
   fTrackball:'torabo-trackball', fMacros:'torabo-macros', fCombos:'torabo-combos', fLayers:'torabo-reserved-layers',
   // 4方向スイッチ（sekigon 公式 zmk-driver-kscan-4-direction-switch）。**ext_FW ではなく
   // config リポジトリ側の snippet**（公式実装は GPL-3.0、ext_FW は MIT なので取り込まず
@@ -229,21 +248,37 @@ const SNIP = {
   // ⚠ 4方向スイッチだけは「配置の申告」に留まらない: 物理レイアウトのキー数が
   //    L 66→71 / M 52→57 / S 44→49 に増えるので、keymap と予約レイヤーも同数にする。
   sw4:'kscan-4-direction-switch', sw4Layout:'kscan-4-direction-switch-central',
-  // エンコーダ（回転）: 実装済み。物理側 ＋（相手が peripheral なら）central 受け
-  encS:'input-encoder',     encRecv:'input-encoder-recv',        // 標準FFC (A=P0.18/B=P0.16)
-  encX:'input-encoder-ext', encXRecv:'input-encoder-ext-recv',   // 拡張FFC (A=P0.17/B=P0.21)
-  // 周辺(peripheral)側の拡張パッド split エクスポート: 実装済み（reg=0 / reg=1）
-  tpXspl:'input-trackpad-ext-split', tpXspl1:'input-trackpad-ext-split-reg1',
-  rcv1:'input-split-listener-reg1',
+  // 公式の高分解能ダイヤル（sekigon zmk-driver-hires-dial）。**config リポジトリ側の
+  // snippet**（feat/input-hires-dial ブランチにのみ存在）。標準コネクタの i2c0@0x75 ＋
+  // MOTION P0.20 ＋ POW P0.08、押しボタンは kscan-composite の row5/col5 に 1 キー増える。
+  //   dial      = ダイヤルが載っている半身。
+  //   dialSplit = 相手側（central）。remote-hires-dial で回転を受ける。
+  // どちらも snippet.yml が -DTORABO_TSUKI_LP_INPUT_HIRES_DIAL を足すので、適用した側の
+  // 物理レイアウトが +1 キーされる（L 66→67 / M 52→53 / S 44→45）。
+  dial:'input-hires-dial', dialSplit:'split-input-hires-dial',
+  // ===== ext_FW のパラメータ化 snippet（2026-09-19 統合。定義は cmake-args で渡す）=====
+  // エンコーダ（EC11・回転）。1本で4スロット全部を担う: -DTORABO_ENC_SLOTS=（1 STD /
+  // 2 EXT / 4 PSTD / 8 PEXT のビットマスク）。旧 input-encoder-ext / -recv / -ext-recv は廃止。
+  encS:'input-encoder',
+  // 回転デバイスの押しボタン。1本で「標準/拡張 × ローカル/split/受け口」全部:
+  // -DTORABO_ROT_BTN_STD / _EXT（0 なし/1 ローカル/2 split）・_PSTD / _PEXT（0/1 受け口）。
+  // 旧 torabo-encoder-btn-local(-ext) / -split(-ext) / -recv は廃止。
+  rotBtn:'torabo-rot-btn',
+  // 拡張FPCのトラックパッド。-DTORABO_PAD_EXT_ROLE（1 central ローカル / 2 peripheral split）・
+  // _REG（split スロット 0/1）・_KIND（1 公式mini / 2 自作）。旧 -split / -split-reg1 / -diy は廃止。
+  tpX:'input-trackpad-ext',
+  // peripheral が split で出すポインティングの central 受け口。
+  // -DTORABO_SPLIT_RECV_REGS=（1 reg0 / 2 reg1 のビットマスク）。reg0 は config リポの
+  // input-split-listener が担うので、ビルダーはここからは reg1 ぶん（=2）しか出さない。
+  // 旧 input-split-listener-reg1 の代替。
+  rcv1:'torabo-split-recv',
+  // トラックパッドのライブ設定。-DTORABO_TP_LIVE=（1 central拡張パッド / 2 split受け(reg0) /
+  // 4 split受け(reg1) のビットマスク）。旧 torabo-trackpad-live-ext / -split は廃止。
+  tpLive:'torabo-trackpad-live',
   // エンコーダのライブ設定（Studio のエンコーダタブ）。回転はルーター behavior、
   // ボタンは gpio-keys → (peripheral なら split 中継) → 入力プロセッサ。
   // どちらもキー位置を消費しないので transform/keymap は無改造。
   encLive:'torabo-encoder-live',                     // central: ストア＋GATT＋回転ルーター
-  encBtnSplit:'torabo-encoder-btn-split',            // peripheral 標準FFC: ボタン P0.19 → split(reg2)
-  encBtnSplitExt:'torabo-encoder-btn-split-ext',     // peripheral 拡張FFC: ボタン P0.29 → split(reg2)
-  encBtnRecv:'torabo-encoder-btn-recv',              // central: split(reg2) を受けて発火
-  encBtnLocal:'torabo-encoder-btn-local',            // central 標準FFC: ボタン P0.19（中継不要）
-  encBtnLocalExt:'torabo-encoder-btn-local-ext',     // central 拡張FFC: ボタン P0.29（中継不要）
   // 拡張LED（ライブ設定）。Studio のLEDタブで編集する唯一のLED方式。
   ledLive:'torabo-led-live',                        // central: ルール表＋GATT＋両側の判断
   ledPeriph:'torabo-led-ext-periph',                // peripheral: 言われた色を出すだけ＋切断時の自力表示
@@ -275,6 +310,9 @@ const MISSING_LABEL = {};
 // ===================================================================
 const state = {
   central:'right',
+  // config リポジトリのブランチ。'master' = 上流そのまま（公式ダイヤル無し・4方向の
+  // 相手側レイアウト snippet 無し）／'feat' = feat/input-hires-dial。ext_FW はどちらでも動く。
+  configRepo:'master',
   keyboardName:'torabo-tsuki',
   keyboardSize:'l',
   features:{ trackball:true, macros:true, combos:true, layers:true, layersN:10, trackpadlive:false, liveFeed:true },
@@ -289,7 +327,9 @@ const state = {
 // render() のたびに全 state を保存し、起動時にキー単位でマージ復元する
 // （保存後に増えた新キーは既定値のまま。壊れた保存値は無視して既定値で起動）。
 // ===================================================================
-const STORE_KEY = 'torabo-fw-builder-state-v1';
+// v2: 2026-09-19 のスニペット統合で snippet 名・デバイス選択肢が変わったため版を上げた
+// （v1 の保存値は読まない＝新しい既定値で起動する）。
+const STORE_KEY = 'torabo-fw-builder-state-v2';
 function saveState(){
   try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); }
   catch(e){ /* プライベートモード等で保存できなくても動作は継続 */ }
@@ -299,6 +339,7 @@ function loadState(){
     const saved = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
     if (!saved || typeof saved !== 'object') return;
     if (saved.central === 'left' || saved.central === 'right') state.central = saved.central;
+    if (saved.configRepo === 'master' || saved.configRepo === 'feat') state.configRepo = saved.configRepo;
     if (typeof saved.keyboardName === 'string') state.keyboardName = saved.keyboardName;
     if (['s','m','l'].includes(saved.keyboardSize)) state.keyboardSize = saved.keyboardSize;
     if (saved.features && typeof saved.features === 'object')
@@ -315,6 +356,7 @@ function loadState(){
 // 復元した state を「サイドブロック以外」のコントロールへ反映（サイド側は render() が毎回同期する）
 function syncStaticControls(){
   document.getElementById('central').value = state.central;
+  document.getElementById('cfgrepo').value = state.configRepo;
   document.getElementById('kbname').value = state.keyboardName;
   document.getElementById('kbsize').value = state.keyboardSize;
   document.getElementById('f_trackball').checked   = state.features.trackball;
@@ -335,13 +377,22 @@ const isPointing = d => d==='ball' || d==='pad';
 // keymap の1レイヤーの数は、必ずこの数に一致していなければならない。
 const LAYOUT_KEYS = { s:44, m:52, l:66 };
 const SW4_EXTRA_KEYS = 5;
+// 公式ダイヤルは押しボタンを kscan-composite の row5/col5 に 1 キー足す。
+const DIAL_EXTRA_KEYS = 1;
 // 4方向スイッチが載っている半身（'left'|'right'）。無ければ null。標準コネクタ専用。
 function switch4Side(){
   for (const side of ['left','right']) if (state.sides[side].std==='switch4') return side;
   return null;
 }
+// 公式の高分解能ダイヤルが載っている半身。config リポが feat のときだけ選べる。標準コネクタ専用。
+function dialSide(){
+  for (const side of ['left','right']) if (state.sides[side].std==='dial') return side;
+  return null;
+}
 function layoutKeyCount(){
-  return (LAYOUT_KEYS[state.keyboardSize] || LAYOUT_KEYS.l) + (switch4Side() ? SW4_EXTRA_KEYS : 0);
+  return (LAYOUT_KEYS[state.keyboardSize] || LAYOUT_KEYS.l)
+       + (switch4Side() ? SW4_EXTRA_KEYS : 0)
+       + (dialSide() ? DIAL_EXTRA_KEYS : 0);
 }
 // 拡張FFCに載る実デバイス（拡張基盤が無ければ none 扱い）
 function sideDevices(side){
@@ -356,9 +407,92 @@ function peripheralPointing(periph){
   if (d.ext==='pad')     list.push('ext');
   return list;
 }
+// peripheralPointing() の要素（'std' | 'ext'）→ 実デバイス（'ball' | 'pad'）。
+function regDevice(side, slot){ return sideDevices(side)[slot]; }
 
 // ===================================================================
-// 生成モデル（両サイドの snippet ＋ 未実装依存）
+// スロット計画 — 「どのコネクタに何が載っているか」から、統合 snippet に渡す
+// define の値を1か所で決める。
+//
+// 統合前は snippet 名が役割を表していた（input-encoder-ext-recv など）。統合後は
+// snippet 名は1つで、値は -DDTS_EXTRA_CPPFLAGS の define で渡す。同じ snippet を
+// 1ビルドに2回当てることはできないので、「標準にも拡張にも載っている」は
+// ビットマスク1値で表す（TORABO_ENC_SLOTS=3 など）。
+//
+// ⚠ genConf() の CONFIG_TORABO_SLOT_*（caps がアプリに申告する値）と、ここで作る
+//    define は「同じ情報の2通りの表現」になる。二重管理は過去の事故源（COMPATIBILITY
+//    §11 C-5）なので、両方とも sideDevices() だけを入力にし、test-genconf.mjs が
+//    矛盾しないことをアサートする。
+//
+// スロット符号（dts/slots/torabo-slots.dtsi と一致）:
+//   STD=1 EXT=2 PSTD=4 PEXT=8（ビットマスクは 1<<(code-1)）
+// ===================================================================
+function slotPlan(central){
+  const periph = other(central);
+  const cd = sideDevices(central), pd = sideDevices(periph);
+  const pPoint = peripheralPointing(periph);
+  const blank = () => ({ encSlots:0, btn:{ STD:0, EXT:0, PSTD:0, PEXT:0 }, pad:null, tpLive:0, splitRecv:0 });
+  const plan = { left:blank(), right:blank() };
+  const C = plan[central], P = plan[periph];
+
+  // --- エンコーダ（EC11）。物理側は自分のビット、central は相手側の受け口ビット。
+  if (cd.std==='encoder') C.encSlots |= 1;
+  if (cd.ext==='encoder') C.encSlots |= 2;
+  if (pd.std==='encoder'){ P.encSlots |= 1; C.encSlots |= 4; }
+  if (pd.ext==='encoder'){ P.encSlots |= 2; C.encSlots |= 8; }
+
+  // --- 回転デバイスの押しボタン。central 直付け=1 / peripheral=2（split）＋ central 受け口=1。
+  if (cd.std==='encoder') C.btn.STD = 1;
+  if (cd.ext==='encoder') C.btn.EXT = 1;
+  if (pd.std==='encoder'){ P.btn.STD = 2; C.btn.PSTD = 1; }
+  if (pd.ext==='encoder'){ P.btn.EXT = 2; C.btn.PEXT = 1; }
+
+  // --- 拡張FPCのトラックパッド。central は listener 同梱、peripheral は split エクスポート。
+  //     KIND は 1（公式 mini）固定 — 自作パッドは実測待ちなのでビルダーからは出さない。
+  if (cd.ext==='pad') C.pad = { ROLE:1, REG:0, KIND:1 };
+  if (pd.ext==='pad') P.pad = { ROLE:2, REG:Math.max(0, pPoint.indexOf('ext')), KIND:1 };
+
+  // --- peripheral が split で出すポインティングの受け口（central 側）。
+  //     reg0 は config リポの input-split-listener が担うので、ここではビットを立てない。
+  //     reg1（＝同じ半身に2台目。標準ボール/パッド ＋ 拡張パッド）だけを ext_FW 側で出す。
+  //     ⚠ 同じ半身に input-split が2本ある構成は fork zmk（tak-2025/dev、52fe6d1 以降）が要る。
+  if (pPoint.length > 1) C.splitRecv |= 2;
+
+  // --- トラックパッドのライブ設定（central にだけ載る）。
+  //     1=central拡張パッド（device-id 1）/ 2=split reg0（device-id 0）/ 4=split reg1（device-id 2）。
+  //     reg0 がボールのときは bit1 を立てない（ボールは ztc 経路で、トラックパッドの店ではない）。
+  if (state.features.trackpadlive){
+    if (cd.ext==='pad') C.tpLive |= 1;
+    if (pPoint[0] && regDevice(periph, pPoint[0]) === 'pad') C.tpLive |= 2;
+    if (pPoint[1]) C.tpLive |= 4;   // reg1 は必ず拡張パッド
+  }
+  return plan;
+}
+
+// スロット計画 → その半身の -D フラグ列（entry() が ';' で連結して cmake-args にする）。
+// 値が 0 のものは snippet 自体を載せないので、flag も出さない。
+function slotDefines(side, plan){
+  const p = plan[side], f = [];
+  if (p.encSlots) f.push(`-DTORABO_ENC_SLOTS=${p.encSlots}`);
+  const b = p.btn;
+  if (b.STD || b.EXT || b.PSTD || b.PEXT){
+    // 4つ全部を常に出す。省略した側が「未定義」ではなく「0＝なし」だと snippet に
+    // 伝えるため（付け忘れと区別できないと、黙って別構成が焼ける）。
+    f.push(`-DTORABO_ROT_BTN_STD=${b.STD}`, `-DTORABO_ROT_BTN_EXT=${b.EXT}`,
+           `-DTORABO_ROT_BTN_PSTD=${b.PSTD}`, `-DTORABO_ROT_BTN_PEXT=${b.PEXT}`);
+    // 拡張コネクタの押しSWピン。EC11 は P0.29（実測 2026-09-06）。P0.31 はダイヤル用で
+    // 未実測なので、ビルダーからは絶対に出さない。
+    if (b.EXT) f.push('-DTORABO_ROT_BTN_EXT_PIN=29');
+  }
+  if (p.pad) f.push(`-DTORABO_PAD_EXT_ROLE=${p.pad.ROLE}`, `-DTORABO_PAD_EXT_REG=${p.pad.REG}`,
+                    `-DTORABO_PAD_EXT_KIND=${p.pad.KIND}`);
+  if (p.splitRecv) f.push(`-DTORABO_SPLIT_RECV_REGS=${p.splitRecv}`);
+  if (p.tpLive) f.push(`-DTORABO_TP_LIVE=${p.tpLive}`);
+  return f;
+}
+
+// ===================================================================
+// 生成モデル（両サイドの snippet ＋ define ＋ 未実装依存）
 // ===================================================================
 function buildModel(){
   const central = state.central, periph = other(central);
@@ -367,33 +501,35 @@ function buildModel(){
 
   const cd = sideDevices(central), pd = sideDevices(periph);
   const pPoint = peripheralPointing(periph);
-  const regOf = pos => pPoint.indexOf(pos); // 0/1/-1
+  const plan = slotPlan(central);
+  const pl = plan[periph], cl = plan[central];
 
   // ---- peripheral ----
   const P = [SNIP.studio];
-  // エンコーダのボタン: peripheral 側は GPIO を split(reg=2) で central へ流すだけ。
-  // ピンは載っている FFC で決まる（標準=P0.19 / 拡張=P0.29。実測 2026-09-06）。
+  // 4方向スイッチ: 載っている半身は kscan を composite へ差し替える（＋レイアウト拡張）、
+  // 載っていない半身はレイアウト／transform だけ同じ 6 行に揃える。公式ダイヤルも同じく
+  // kscan-composite を触るので、どちらも config リポジトリ側の snippet で、ext_FW の
+  // snippet より先に置く（chosen zmk,kscan を触るので順序を固定する）。
+  // ⚠ 相手側レイアウト snippet（kscan-4-direction-switch-central）は config リポが
+  //    feat のときだけ存在する。master では「4方向は central のみ」に validate で絞る。
+  const sw4 = switch4Side(), dialAt = dialSide();
+  if (sw4 === periph)      P.push(SNIP.sw4);
+  else if (sw4 === central && state.configRepo==='feat') P.push(SNIP.sw4Layout);
+  // 公式ダイヤル: 載っている半身に本体。central に載る場合、peripheral 側には何も要らない
+  // （ダイヤルの押しSWは載っている半身の kscan に 1 キー足されるだけ）。
+  if (dialAt === periph) P.push(SNIP.dial);
+  // 回転デバイスの押しボタン: peripheral 側は GPIO を split(標準=reg2 / 拡張=reg3) で
+  // central へ流すだけ。ピンは載っている FFC で決まる（標準=P0.19 / 拡張=P0.29。実測 2026-09-06）。
   // ★ ポインティングの split(reg=0) より必ず先に置く。ZMK の central は input-split の
   //   購読管理で reg=0 のスロットを永久に「未完了」扱いするため、reg=0 が先に見つかると
   //   後から来た reg=2 が購読されずボタンが一切届かない（実機確認 2026-09-06: 順を
   //   入れ替えただけで左のボタンが動いた）。snippet の順＝overlay の順＝DT ノード順＝
   //   GATT の発見順なので、ここで先に出すのが対処。
-  // 4方向スイッチ: 載っている半身は kscan を composite へ差し替える（＋レイアウト拡張）、
-  // 載っていない半身はレイアウト／transform だけ同じ 6 行に揃える。どちらも config リポ側の
-  // snippet で、ext_FW の snippet より先に置く（chosen zmk,kscan を触るので順序を固定する）。
-  const sw4 = switch4Side();
-  if (sw4 === periph)      P.push(SNIP.sw4);
-  else if (sw4 === central) P.push(SNIP.sw4Layout);
-  if      (pd.std==='encoder') P.push(SNIP.encBtnSplit);
-  else if (pd.ext==='encoder') P.push(SNIP.encBtnSplitExt);
+  if (pl.btn.STD || pl.btn.EXT) P.push(SNIP.rotBtn);
   if      (pd.std==='ball')    P.push(SNIP.tb, SNIP.spl0);
   else if (pd.std==='pad')     P.push(SNIP.tpS, SNIP.spl0);
-  else if (pd.std==='encoder') P.push(SNIP.encS);            // 標準エンコーダ（回転）実装済み
-  if (pd.ext==='pad'){
-    const r = regOf('ext');                                  // 拡張パッドの reg スロット（encoder は枠を食わない）
-    P.push(r===1 ? SNIP.tpXspl1 : SNIP.tpXspl);              // reg=0 / reg=1 とも実装済み
-  }
-  else if (pd.ext==='encoder') P.push(SNIP.encX);
+  if (pl.encSlots)             P.push(SNIP.encS);   // 標準/拡張エンコーダ（回転）
+  if (pl.pad)                  P.push(SNIP.tpX);    // 拡張パッド（split エクスポート）
   // 拡張LED（peripheral 側）: 表示器として動く。
   // アノードは拡張レール P0.24 (/POW) から給電される。拡張パッドがあればパッドの
   // ドライバが power-gpios でそのレールを上げるので、そのまま光る（FFC を抜いていても
@@ -412,30 +548,26 @@ function buildModel(){
   const C = [SNIP.studio, SNIP.splitCentral];
   if      (sw4 === central) C.push(SNIP.sw4);
   else if (sw4 === periph)  C.push(SNIP.sw4Layout);
+  if      (dialAt === central) C.push(SNIP.dial);
+  else if (dialAt === periph)  C.push(SNIP.dialSplit);
   if      (cd.std==='ball')    C.push(SNIP.tb, SNIP.lst);
   else if (cd.std==='pad')     C.push(SNIP.tpS, SNIP.lst);
-  else if (cd.std==='encoder') C.push(SNIP.encS);            // central 自身のエンコーダはローカル
-  if (cd.ext==='pad'){
-    C.push(SNIP.tpX);
-    if (state.features.trackpadlive) C.push(SNIP.liveExt);
-  } else if (cd.ext==='encoder') C.push(SNIP.encX);
-  // peripheral pointing の受け口（index = reg スロット）
-  pPoint.forEach((_,i)=> C.push(i===0 ? SNIP.rcv0 : SNIP.rcv1));
-  // peripheral エンコーダの分割センサー受け口（central）
-  if (pd.std==='encoder') C.push(SNIP.encRecv);
-  if (pd.ext==='encoder') C.push(SNIP.encXRecv);
+  // エンコーダは1本の snippet で「自分の分＋相手の受け口」をまとめて張る。
+  if (cl.encSlots) C.push(SNIP.encS);
+  if (cl.pad)      C.push(SNIP.tpX);
+  // peripheral pointing の受け口。reg=0 は config リポの input-split-listener、
+  // reg=1（2台目＝拡張パッド）は ext_FW の torabo-split-recv。reg0 を先に置くこと。
+  if (pPoint.length) C.push(SNIP.rcv0);
+  if (pPoint.length > 1) C.push(SNIP.rcv1);
+  // トラックパッドのライブ設定は listener を張り替えるので、上の tpX / rcv0 より後。
+  if (cl.tpLive) C.push(SNIP.tpLive);
   // エンコーダのライブ設定は central に置く（ストア／GATT／behavior は host と話す側だけ）
-  const encOnPeriph = pd.std==='encoder' || pd.ext==='encoder';
-  const encOnCentral = cd.std==='encoder' || cd.ext==='encoder';
-  if (encOnPeriph || encOnCentral){
+  if (cl.encSlots){
     C.push(SNIP.encLive); // ストア＋GATT＋回転ルーター（sensor-bindings を差し替え）
-    // ボタン: 相手側にあるなら split を受ける、central 自身なら GPIO を直に読む
-    if (encOnPeriph)            C.push(SNIP.encBtnRecv);
-    else if (cd.std==='encoder') C.push(SNIP.encBtnLocal);
-    else                         C.push(SNIP.encBtnLocalExt);
+    // ボタン: 相手側にあるなら split を受ける、central 自身なら GPIO を直に読む。
+    // どちらも同じ snippet で、違いは define だけ。
+    C.push(SNIP.rotBtn);
   }
-  // 相手側にパッドがあれば split ライブ設定
-  if (state.features.trackpadlive && (pd.std==='pad' || pd.ext==='pad')) C.push(SNIP.liveSplit);
   // 拡張LED（torabo-led-live）。ルール表＋GATT で Studio から編集する。
   // central が「頭脳」なので、どちらか一方にでもLEDがあれば central に載せる
   // （左だけにLEDがある構成で載せ忘れると、左は誰にも制御されない置物になる）。
@@ -443,8 +575,6 @@ function buildModel(){
   // 上がっていること。アノードはそのレールから給電されている。拡張パッドがあれば
   // パッドのドライバが上げる（FFC を抜いていても光る＝実機確認 2026-08-29）。
   // 無ければ下の torabo-ext-rail が hog で上げる（実機確認 2026-09-08）。
-  // 「使う/使わない」チェックは廃止（LEDあり基盤を選んで使わない構成に意味が
-  // ないため。2026-09-02）。
   const ledWorks = side => state.sides[side].ext==='led';
   if (ledWorks('left') || ledWorks('right')) C.push(SNIP.ledLive);
   // 光らせるための電源は各半身が自分で用意する。central の拡張が LED 基盤で、かつ
@@ -471,7 +601,7 @@ function buildModel(){
   if (state.features.layers && state.features.layersN>0) C.push(SNIP.fLayers);
 
   const sides = {}; sides[central]=C; sides[periph]=P;
-  return { central, periph, sides, missing:miss };
+  return { central, periph, sides, plan, missing:miss };
 }
 
 // ===================================================================
@@ -503,9 +633,43 @@ function validate(model){
     msgs.push({ k:'err', t:`エンコーダが ${encCount} 個選ばれています。現状は「キーボード全体で1個」まで（sensor_index 衝突のため未対応）。1個に減らしてください。` });
   }
 
+  // peripheral に pointing デバイスが2台（標準ボール/パッド ＋ 拡張パッド）。
+  // 旧方式は reg=1 の双子 snippet（input-trackpad-ext-split-reg1 /
+  // input-split-listener-reg1）だったが、2026-09-19 に削除し、統合方式に置き換えた:
+  //   peripheral 側 = input-trackpad-ext の -DTORABO_PAD_EXT_REG=1
+  //   central  側 = torabo-split-recv の -DTORABO_SPLIT_RECV_REGS=2
+  // 「ダブルボール＋ダブル拡張パッド」はこれで作れる（ユーザー決定 2026-09-20）。
+  {
+    const pPoint = peripheralPointing(periph);
+    if (pPoint.length > 1){
+      const pdev = pPoint.map(x => ({ std:'標準', ext:'拡張' }[x] + (regDevice(periph, x)==='ball' ? 'ボール' : 'パッド'))).join(' ＋ ');
+      msgs.push({ k:'notice', t:`peripheral（${periph}）にポインティングデバイスが2台あります（${pdev}）。2台目は zmk,input-split の reg=1 で送り、central 側は torabo-split-recv（-DTORABO_SPLIT_RECV_REGS=2）で受けます。` });
+      msgs.push({ k:'notice', t:'同じ半身に input-split が2本ある構成は、フォーク版 zmk（tak-2025/dev、52fe6d1 以降）が必須です。上流 zmk は GATT 探索の途中で接続パラメータを書き換えるため、MTU 23 のまま2本目が購読されず、そのポインティングが無反応になります（ビルドは通ってしまいます）。west.yml の zmk は tak-2025 remote・revision: dev を使ってください。' });
+    }
+  }
+
+  // 公式の高分解能ダイヤル（config リポジトリ側 snippet）
+  {
+    const dialSides = ['left','right'].filter(sd => state.sides[sd].std==='dial');
+    if (dialSides.length && state.configRepo!=='feat'){
+      msgs.push({ k:'err', t:'公式ダイヤルは config リポジトリが feat/input-hires-dial のときだけ使えます（snippet input-hires-dial / split-input-hires-dial は上流 master にありません）。上の「config リポジトリの種類」を feat にするか、標準モジュールを変えてください。' });
+    } else if (dialSides.length > 1){
+      msgs.push({ k:'err', t:'公式ダイヤルが左右2個選ばれています。回転は sensor_index 0 の1本しか無いので、キーボード全体で1個までです。' });
+    } else if (dialSides.length === 1){
+      const sd = dialSides[0];
+      if (encCount > 0)
+        msgs.push({ k:'err', t:'公式ダイヤルとロータリーエンコーダ（EC11）は併用できません。どちらも /sensors（zmk,keymap-sensors）を張るので、同じビルドに入れるとノードが衝突します。' });
+      msgs.push({ k:'notice', t:`公式ダイヤル: ${sd==='left'?'左':'右'}の標準コネクタ（i2c0 @0x75・MOTION P0.20・POW P0.08・押しSW P0.19）を占有します。回転・押下の割当は Studio の「キーマップ」で行います（ext_FW のダイヤルタブではありません）。` });
+      msgs.push({ k:'notice', t:`公式ダイヤル: 押しSWが kscan の row5/col5 に1キー増えるので、keymap の1レイヤーは ${layoutKeyCount()} キーになります。` });
+      msgs.push({ k:'notice', t:'公式ダイヤル: config リポジトリ側に snippets/input-hires-dial/ と snippets/split-input-hires-dial/ ＋ west.yml の zmk-driver-hires-dial が必要です（sekigon 公式。ext_FW には同梱しません）。' });
+    }
+  }
+
   // 4方向スイッチ（sekigon 公式モジュール）
   {
     const sw4Sides = ['left','right'].filter(sd => state.sides[sd].std==='switch4');
+    if (sw4Sides.length === 1 && sw4Sides[0] === periph && state.configRepo!=='feat')
+      msgs.push({ k:'err', t:`4方向スイッチを peripheral（${periph}）に載せるには、central 側のレイアウトを +5 キーする kscan-4-direction-switch-central が要りますが、config リポジトリが master のときはこの snippet がありません。central（${central}）側に載せるか、config リポジトリを feat にしてください。` });
     if (sw4Sides.length > 1){
       msgs.push({ k:'err', t:'4方向スイッチが左右2個選ばれています。追加される行はマトリクスの row 5 ただ1行で、左右の5キーが同じ位置を奪い合うため、キーボード全体で1個までです。' });
     } else if (sw4Sides.length === 1){
@@ -539,12 +703,14 @@ function validate(model){
 
   // トラックパッド ライブ設定
   if (state.features.trackpadlive){
-    const centralExtPad = cd.ext==='pad';
-    const periphPad = pd.std==='pad' || pd.ext==='pad';
-    if (!centralExtPad && !periphPad)
-      msgs.push({ k:'err', t:`トラックパッド ライブ設定: 対象のパッドがありません。central（${central}）の拡張をパッドにするか、相手側（${periph}）にパッドを載せてください。` });
+    // 対象は slotPlan() が決めた TORABO_TP_LIVE のビットそのもの（ボールは対象外）。
+    const live = model.plan[central].tpLive;
+    if (!live)
+      msgs.push({ k:'err', t:`トラックパッド ライブ設定: 対象のパッドがありません。central（${central}）の拡張をパッドにするか、相手側（${periph}）にパッドを載せてください（ボールはトラックボールタブで設定します）。` });
     else {
-      const tgt=[centralExtPad?`${central}拡張パッド`:null, periphPad?`${periph}パッド`:null].filter(Boolean).join(' と ');
+      const tgt=[(live&1)?`${central}拡張パッド`:null,
+                 (live&2)?`${periph}標準パッド`:null,
+                 (live&4)?`${periph}拡張パッド`:null].filter(Boolean).join(' と ');
       msgs.push({ k:'notice', t:`トラックパッド: ${tgt} を Studio のトラックパッドタブで編集します（詳細はREADME）。` });
     }
   }
@@ -580,6 +746,11 @@ function entry(side, role, model){
   // 「10 -DFOO=1 ...」のようになる）。二重引用符は残すこと: build.yaml の値はシェル
   // 経由で cmake に渡るので、外すとセミコロンがコマンド区切りとして食われる。
   const flags = [];
+  // スロット統合 snippet の define（TORABO_ENC_SLOTS / TORABO_ROT_BTN_* /
+  // TORABO_PAD_EXT_* / TORABO_TP_LIVE）。snippet 名ではなくこの値が構成を決めるので、
+  // 1つでも欠けると「黙って別のハード構成」が焼ける。snippet 側は未定義を #error に
+  // しているが、ビルダーは必ず全部を出す。
+  flags.push(...slotDefines(side, model.plan));
   if (snips.includes(SNIP.fLayers)){
     flags.push(`-DTORABO_RESERVED_LAYERS=${state.features.layersN}`);
     // 予約レイヤー1枚のキー数。サイズ（S/M/L）と4方向スイッチの有無で決まる。既定の 66 以外を
@@ -606,7 +777,10 @@ function genBuildYaml(model){
 // トラックパッド ライブ設定: デバイス素性メタ（config.h の TP_META と一致させる）
 // Studio はこのメタからラベルを生成するので、どのハード構成でも正しく表示できる。
 //   bit0-1 side(1=左,2=右) / bit2-3 conn(1=標準FFC,2=拡張FPC) / bit4-5 kind(1=パッド,2=ボール,3=エンコーダ)
-// wire のデバイス枠: dev0 = peripheral が split で出す pointing / dev1 = central の拡張パッド
+// wire のデバイス枠（config.h の enum tp_device_id と TP_MAX_DEVICES=4）:
+//   dev0 = peripheral が split reg=0 で出す pointing
+//   dev1 = central の拡張パッド
+//   dev2 = peripheral が split reg=1 で出す2台目（＝その半身の拡張パッド）
 // ===================================================================
 const TP_META = (side, conn, kind) => ((side & 3) | ((conn & 3) << 2) | ((kind & 3) << 4));
 const TP_SIDE = { left:1, right:2 }, TP_CONN = { std:1, ext:2 }, TP_KIND = { pad:1, ball:2, encoder:3 };
@@ -614,13 +788,15 @@ const TP_SIDE = { left:1, right:2 }, TP_CONN = { std:1, ext:2 }, TP_KIND = { pad
 function tpDeviceMeta(model){
   const { central, periph } = model;
   const pd = sideDevices(periph), cd = sideDevices(central);
-  let dev0 = 0, dev1 = 0;
-  // dev0: peripheral の reg=0 pointing（標準にあれば標準、無ければ拡張パッド）
-  if      (isPointing(pd.std)) dev0 = TP_META(TP_SIDE[periph], TP_CONN.std, TP_KIND[pd.std]);
-  else if (pd.ext === 'pad')   dev0 = TP_META(TP_SIDE[periph], TP_CONN.ext, TP_KIND.pad);
+  const pPoint = peripheralPointing(periph);
+  const metaOf = (side, slot) => TP_META(TP_SIDE[side], TP_CONN[slot], TP_KIND[sideDevices(side)[slot]]);
+  let dev0 = 0, dev1 = 0, dev2 = 0;
+  // dev0 / dev2: peripheral の reg スロット順（index 0 = reg0, index 1 = reg1）
+  if (pPoint[0]) dev0 = metaOf(periph, pPoint[0]);
+  if (pPoint[1]) dev2 = metaOf(periph, pPoint[1]);
   // dev1: central の拡張パッド
   if (cd.ext === 'pad') dev1 = TP_META(TP_SIDE[central], TP_CONN.ext, TP_KIND.pad);
-  return { dev0, dev1 };
+  return { dev0, dev1, dev2 };
 }
 
 // ===================================================================
@@ -654,9 +830,18 @@ function tunnelLayerCount(){
   const reserved = (state.features.layers && state.features.layersN>0) ? state.features.layersN : 0;
   return KEYMAP_BASE_LAYERS + reserved;
 }
-// wire に載るトラックパッドの台数。FW の既定スナップショットは TP_DEFAULT_DEVICE_COUNT=2
+// wire に載るデバイスの台数。FW の既定スナップショットは TP_DEFAULT_DEVICE_COUNT=2
 // （config.h）なので、パッドが1台でも wire は2台ぶん。実装台数がそれを超えるならその台数
 // （上限 TP_MAX_DEVICES=4）。
+//
+// 台数の数え方は2通りあり、**大きい方**を採る（過小評価は FW が WRITE を拒否する実害、
+// 過大評価は blob が少し大きくなるだけ）:
+//   (1) 盤面に載っているパッドの数。central 標準のパッドのように wire 枠を持たない
+//       ものまで数える過大評価だが、歴史的にこれを使ってきた。
+//   (2) 申告した meta が非ゼロなデバイスの数 ＝ FW の declared_ids()（config_state.c）が
+//       返す実際の device_count。ボールが reg0 を占める「ダブルボール＋ダブル拡張パッド」
+//       では (1) がパッド2枚しか数えないのに対し、wire には 3 台（ボール＋パッド2枚）
+//       載るので、ここが効く。
 function tunnelPadCount(){
   let pads = 0;
   for (const side of ['left','right']){
@@ -664,7 +849,12 @@ function tunnelPadCount(){
     if (d.std === 'pad') pads++;
     if (d.ext === 'pad') pads++;
   }
-  return pads === 0 ? 0 : Math.min(4, Math.max(2, pads));
+  // other() はこのスライスの外（テストハーネスが切り出す範囲外）なのでインライン展開する。
+  const central = state.central, periph = central === 'left' ? 'right' : 'left';
+  const m = tpDeviceMeta({ central, periph });
+  const declared = [m.dev0, m.dev1, m.dev2].filter(x => x !== 0).length;
+  const n = Math.max(pads, declared);
+  return n === 0 ? 0 : Math.min(4, Math.max(2, n));
 }
 // 有効な機能ごとの READ 長。値の出どころは各機能のヘッダ（コメントの file を参照）。
 function tunnelReadLengths(){
@@ -752,10 +942,12 @@ function genConf(model){
   }
   // トラックパッド ライブ設定を使うときだけ。Studio のデバイス名がこれで決まる。
   if (state.features.trackpadlive){
-    const { dev0, dev1 } = tpDeviceMeta(model);
+    const { dev0, dev1, dev2 } = tpDeviceMeta(model);
     lines.push(`# Studio に見せるデバイス素性（0 = 不明 → Studio 側は「デバイス N」表示にフォールバック）`);
+    lines.push(`# dev0 = 相手側の reg0 / dev1 = central の拡張パッド / dev2 = 相手側の reg1（2台目）`);
     lines.push(`CONFIG_ZMK_TRACKPAD_CONFIG_DEV0_META=${dev0}`);
     lines.push(`CONFIG_ZMK_TRACKPAD_CONFIG_DEV1_META=${dev1}`);
+    lines.push(`CONFIG_ZMK_TRACKPAD_CONFIG_DEV2_META=${dev2}`);
   }
   // USB トンネルの blob 上限（docs/BACKLOG.md B-1）。既定 2048 で足りる構成では
   // 何も出さない（出しても意味がなく、RAM を無駄に固定するだけ）。
@@ -776,6 +968,9 @@ function genWest(model){
   // 4方向スイッチは sekigon 公式の kscan ドライバ（別モジュール）が要る。snippet は config
   // リポジトリ側にあるが、compatible = "zmk,kscan-4-direction-switch" の実体はこちら。
   const usesSw4 = joined.includes(SNIP.sw4);
+  // 公式の高分解能ダイヤルは sekigon 公式の hires-dial ドライバ（別モジュール）が要る。
+  // snippet は config リポジトリ（feat/input-hires-dial）側、ドライバの実体はこちら。
+  const usesDial = joined.includes(SNIP.dial) || joined.includes(SNIP.dialSplit);
   // トンネル(torabo-rpc-tunnel)は RPC subsystem を、タイミング(torabo-timing /
   // -split)は <zmk/torabo_timing.h> のフックを、それぞれ zmk 本体側に持つので、
   // 上流 v0.3 のままでは絶対にビルドできない（snippet が要求する CONFIG が存在しない）。
@@ -821,6 +1016,12 @@ function genWest(model){
     '    #   snippet 本体（snippets/kscan-4-direction-switch/ と -central/）は config リポジトリ側に置く。',
     '    - name: zmk-driver-kscan-4-direction-switch','      remote: sekigon-gonnoc',
   );
+  if (usesDial) o.push(
+    '    # ↓ 公式の高分解能ダイヤル（標準コネクタ i2c0 @0x75）のドライバ（sekigon 公式）。',
+    '    #   snippet 本体（snippets/input-hires-dial/ と split-input-hires-dial/）は',
+    '    #   config リポジトリの feat/input-hires-dial ブランチ側にある。',
+    '    - name: zmk-driver-hires-dial','      remote: sekigon-gonnoc','      revision: master',
+  );
   if (usesModule) o.push(
     '    - name: torabo-tsuki_ext_FW','      remote: tak-2025','      revision: main',
   );
@@ -840,6 +1041,9 @@ function render(){
   document.getElementById('role_right').textContent = central==='right'? 'central' : 'peripheral';
   document.getElementById('role_left').className  = 'badge ' + (central==='left'?'central':'');
   document.getElementById('role_right').className = 'badge ' + (central==='right'?'central':'');
+
+  // 公式ダイヤルは config リポが feat のときだけ選べる（master には snippet が無い）
+  document.querySelectorAll('option.opt-dial').forEach(o=>{ o.hidden = state.configRepo!=='feat'; });
 
   // 条件表示（拡張モジュール）
   for (const side of ['left','right']){
@@ -887,6 +1091,14 @@ function render(){
 // イベント結線
 // ===================================================================
 document.getElementById('central').addEventListener('change', e=>{ state.central=e.target.value; render(); });
+document.getElementById('cfgrepo').addEventListener('change', e=>{
+  state.configRepo=e.target.value;
+  // master に戻したら公式ダイヤルは選べない。選択済みなら「なし」に落とす
+  // （選択肢が消えたのに state に残ると、見えない構成で build.yaml が出てしまう）。
+  if (state.configRepo!=='feat')
+    for (const side of ['left','right']) if (state.sides[side].std==='dial') state.sides[side].std='none';
+  render();
+});
 document.getElementById('kbname').addEventListener('input', e=>{ state.keyboardName=e.target.value; render(); });
 document.getElementById('kbsize').addEventListener('change', e=>{ state.keyboardSize=e.target.value; render(); });
 const bindF=(id,key)=>document.getElementById(id).addEventListener('change', e=>{ state.features[key]=e.target.checked; render(); });
