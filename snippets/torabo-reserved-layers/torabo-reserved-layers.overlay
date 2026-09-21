@@ -31,11 +31,23 @@
  * switch module, which adds one 5-key row at matrix row 5):
  *
  *     66 = L (12/12/14/14/14)           <- the default; what every build used
+ *     67 = L + official hi-res dial (+1)
  *     71 = L + 4-direction switch (+5)
+ *     72 = L + 4-direction switch + official hi-res dial (+6)
  *     52 = M (12/12/14/14)
+ *     53 = M + official hi-res dial (+1)
  *     57 = M + 4-direction switch (+5)
+ *     58 = M + 4-direction switch + official hi-res dial (+6)
  *     44 = S (10/10/12/12)
+ *     45 = S + official hi-res dial (+1)
  *     49 = S + 4-direction switch (+5)
+ *     50 = S + 4-direction switch + official hi-res dial (+6)
+ *
+ * The official hi-res dial (config repo's `input-hires-dial`, sekigon's
+ * zmk-driver-hires-dial) puts its PUSH switch into the matrix through a
+ * kscan-composite at row 5 / col 5 -- one extra key, on both halves, because
+ * both snippets append -DTORABO_TSUKI_LP_INPUT_HIRES_DIAL. That is why it
+ * shows up here even though its rotation never touches the keymap grid.
  *
  * An unsupported value is a hard #error rather than a silently short layer: a
  * binding-count mismatch does not fail the build, it garbles keys at runtime.
@@ -53,7 +65,9 @@
 #endif
 
 /* Row building blocks. A torabo-tsuki matrix row is 10/12/14 keys wide
- * depending on the size; the 4-direction switch adds one 5-key row. */
+ * depending on the size; the 4-direction switch adds one 5-key row, and the
+ * official hi-res dial adds its push switch as a single extra key. */
+#define TORABO_RL_ROW1  &trans
 #define TORABO_RL_ROW5  &trans &trans &trans &trans &trans
 #define TORABO_RL_ROW10 &trans &trans &trans &trans &trans   &trans &trans &trans &trans &trans
 #define TORABO_RL_ROW12 &trans &trans &trans &trans &trans &trans   &trans &trans &trans &trans &trans &trans
@@ -66,6 +80,14 @@
 	TORABO_RL_ROW14 \
 	TORABO_RL_ROW14 \
 	TORABO_RL_ROW14
+#elif TORABO_RL_KEYS == 67   /* L + official hi-res dial */
+#define TORABO_RL_TRANS \
+	TORABO_RL_ROW12 \
+	TORABO_RL_ROW12 \
+	TORABO_RL_ROW14 \
+	TORABO_RL_ROW14 \
+	TORABO_RL_ROW14 \
+	TORABO_RL_ROW1
 #elif TORABO_RL_KEYS == 71   /* L + 4-direction switch */
 #define TORABO_RL_TRANS \
 	TORABO_RL_ROW12 \
@@ -74,12 +96,28 @@
 	TORABO_RL_ROW14 \
 	TORABO_RL_ROW14 \
 	TORABO_RL_ROW5
+#elif TORABO_RL_KEYS == 72   /* L + 4-direction switch + dial */
+#define TORABO_RL_TRANS \
+	TORABO_RL_ROW12 \
+	TORABO_RL_ROW12 \
+	TORABO_RL_ROW14 \
+	TORABO_RL_ROW14 \
+	TORABO_RL_ROW14 \
+	TORABO_RL_ROW5 \
+	TORABO_RL_ROW1
 #elif TORABO_RL_KEYS == 52   /* M */
 #define TORABO_RL_TRANS \
 	TORABO_RL_ROW12 \
 	TORABO_RL_ROW12 \
 	TORABO_RL_ROW14 \
 	TORABO_RL_ROW14
+#elif TORABO_RL_KEYS == 53   /* M + official hi-res dial */
+#define TORABO_RL_TRANS \
+	TORABO_RL_ROW12 \
+	TORABO_RL_ROW12 \
+	TORABO_RL_ROW14 \
+	TORABO_RL_ROW14 \
+	TORABO_RL_ROW1
 #elif TORABO_RL_KEYS == 57   /* M + 4-direction switch */
 #define TORABO_RL_TRANS \
 	TORABO_RL_ROW12 \
@@ -87,12 +125,27 @@
 	TORABO_RL_ROW14 \
 	TORABO_RL_ROW14 \
 	TORABO_RL_ROW5
+#elif TORABO_RL_KEYS == 58   /* M + 4-direction switch + dial */
+#define TORABO_RL_TRANS \
+	TORABO_RL_ROW12 \
+	TORABO_RL_ROW12 \
+	TORABO_RL_ROW14 \
+	TORABO_RL_ROW14 \
+	TORABO_RL_ROW5 \
+	TORABO_RL_ROW1
 #elif TORABO_RL_KEYS == 44   /* S */
 #define TORABO_RL_TRANS \
 	TORABO_RL_ROW10 \
 	TORABO_RL_ROW10 \
 	TORABO_RL_ROW12 \
 	TORABO_RL_ROW12
+#elif TORABO_RL_KEYS == 45   /* S + official hi-res dial */
+#define TORABO_RL_TRANS \
+	TORABO_RL_ROW10 \
+	TORABO_RL_ROW10 \
+	TORABO_RL_ROW12 \
+	TORABO_RL_ROW12 \
+	TORABO_RL_ROW1
 #elif TORABO_RL_KEYS == 49   /* S + 4-direction switch */
 #define TORABO_RL_TRANS \
 	TORABO_RL_ROW10 \
@@ -100,8 +153,16 @@
 	TORABO_RL_ROW12 \
 	TORABO_RL_ROW12 \
 	TORABO_RL_ROW5
+#elif TORABO_RL_KEYS == 50   /* S + 4-direction switch + dial */
+#define TORABO_RL_TRANS \
+	TORABO_RL_ROW10 \
+	TORABO_RL_ROW10 \
+	TORABO_RL_ROW12 \
+	TORABO_RL_ROW12 \
+	TORABO_RL_ROW5 \
+	TORABO_RL_ROW1
 #else
-#error "torabo-reserved-layers: unsupported TORABO_RL_KEYS (expected 44/49/52/57/66/71)"
+#error "torabo-reserved-layers: unsupported TORABO_RL_KEYS (expected 44/45/49/50/52/53/57/58/66/67/71/72)"
 #endif
 
 &{/keymap} {
