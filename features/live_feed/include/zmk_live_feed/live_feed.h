@@ -26,6 +26,8 @@
 #define LIVE_FEED_EVT_KEY 1      /* a key changed state (press/release) */
 #define LIVE_FEED_EVT_LAYER 2    /* the active layer set changed */
 #define LIVE_FEED_EVT_SNAPSHOT 3 /* full current state, sent on (re)subscribe / READ */
+#define LIVE_FEED_EVT_COMBO 5    /* dynamic combo slot activated/released */
+#define LIVE_FEED_EVT_MACRO 6    /* dynamic macro slot started */
 
 /* position sentinel for non-KEY events. */
 #define LIVE_FEED_POSITION_NONE 0xFFFFu
@@ -72,6 +74,10 @@ void live_feed_fill_snapshot(struct live_feed_evt *out);
  * gatt_service.c's CCC callback, not here.
  */
 void live_feed_on_subscribe(bool enabled);
+
+/* Queue a semantic action record through the same non-blocking work queue.
+ * `id` is the combo/macro slot; pressed is 1 for activation and 0 for release. */
+void live_feed_emit_action(uint8_t evt_type, uint16_t id, uint8_t pressed);
 
 /*
  * Push one event to every subscriber (NOTIFY). Implemented in gatt_service.c,

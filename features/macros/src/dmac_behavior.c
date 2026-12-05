@@ -17,6 +17,7 @@
 #include <zmk/behavior_queue.h>
 
 #include <zmk_dynamic_keymap/dmac.h>
+#include <zmk_live_feed/live_feed.h>
 
 #if DT_HAS_COMPAT_STATUS_OKAY(DT_DRV_COMPAT)
 
@@ -55,6 +56,7 @@ static int on_dmac_pressed(struct zmk_behavior_binding *binding,
     if (!slot || slot->len == 0) {
         return ZMK_BEHAVIOR_OPAQUE; /* fail-open: nothing to play */
     }
+    live_feed_emit_action(LIVE_FEED_EVT_MACRO, (uint16_t)binding->param1, 1);
 
     const uint32_t tap_ms = CONFIG_ZMK_DYNAMIC_KEYMAP_STEP_TAP_MS;
     const uint32_t gap_ms = CONFIG_ZMK_DYNAMIC_KEYMAP_STEP_GAP_MS;

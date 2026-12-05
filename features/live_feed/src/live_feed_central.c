@@ -88,6 +88,8 @@ static bool key_pending;
  * takes precedence over LAYER (it is a superset and is what a fresh subscriber
  * needs). Both carry identical payload; only evt_type differs. */
 static uint8_t state_pending;
+static struct { uint8_t type; uint16_t id; uint8_t pressed; } action_pending;
+static bool action_ready;
 
 static struct k_work feed_work;
 
@@ -193,12 +195,17 @@ static void feed_work_handler(struct k_work *work) {
     struct pend_key lpk;
     bool send_key;
     uint8_t send_state;
+    bool send_action;
+    typeof(action_pending) action;
     K_SPINLOCK(&lock) {
         send_key = key_pending;
         lpk = pk;
         key_pending = false;
         send_state = state_pending;
         state_pending = 0;
+        send_action = action_ready;
+        action = action_pending;
+        action_ready = false;
     }
 
     if (send_key) {
@@ -222,6 +229,28 @@ static void feed_work_handler(struct k_work *work) {
         fill_state_fields(&e);
         lf_push_evt(&e);
     }
+    if (send_action) {
+        struct live_feed_evt e;
+        memset(&e, 0, sizeof(e));
+        e.proto_ver = LIVE_FEED_PROTO_VER;
+        e.evt_type = action.type;
+        e.position = action.id;
+        e.pressed = action.pressed;
+        e.source = 0;
+        fill_state_fields(&e);
+        lf_push_evt(&e);
+    }
+}
+
+void live_feed_emit_action(uint8_t evt_type, uint16_t id, uint8_t pressed) {
+    if (evt_type != LIVE_FEED_EVT_COMBO && evt_type != LIVE_FEED_EVT_MACRO) return;
+    K_SPINLOCK(&lock) {
+        action_pending.type = evt_type;
+        action_pending.id = id;
+        action_pending.pressed = pressed ? 1 : 0;
+        action_ready = true;
+    }
+    k_work_submit_to_queue(&live_feed_wq, &feed_work);
 }
 
 /* ---- subscription --------------------------------------------------------- */

@@ -44,6 +44,7 @@
 #include <zmk/keymap.h>
 
 #include <zmk_dynamic_keymap/dcombo.h>
+#include <zmk_live_feed/live_feed.h>
 
 #if DT_HAS_COMPAT_STATUS_OKAY(DT_DRV_COMPAT)
 
@@ -331,6 +332,7 @@ static void activate_combo(int combo_idx) {
         return;
     }
     move_pressed_keys_to_active_combo(active_combo);
+    live_feed_emit_action(LIVE_FEED_EVT_COMBO, (uint16_t)combo_idx, 1);
     press_combo_behavior(combo_idx, &combos[combo_idx],
                          active_combo->key_positions_pressed[0].data.timestamp);
 }
@@ -369,6 +371,7 @@ static bool release_combo_key(int32_t position, int64_t timestamp) {
             active_combo->key_positions_pressed_count--;
             const struct cb_combo *c = &combos[active_combo->combo_idx];
             if ((c->slow_release && all_keys_released) || (!c->slow_release && all_keys_pressed)) {
+                live_feed_emit_action(LIVE_FEED_EVT_COMBO, active_combo->combo_idx, 0);
                 release_combo_behavior(active_combo->combo_idx, c, timestamp);
             }
             if (all_keys_released) {
