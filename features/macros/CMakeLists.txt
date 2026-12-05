@@ -1,6 +1,7 @@
 if(CONFIG_ZMK_DYNAMIC_KEYMAP)
     zephyr_library()
     zephyr_library_include_directories(${CMAKE_CURRENT_SOURCE_DIR}/include)
+    zephyr_library_include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../live_feed/include)
     # Shared header-only helpers (the tunnel apply+save wrapper, the simple GATT
     # settings window).
     zephyr_library_include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../common/include)

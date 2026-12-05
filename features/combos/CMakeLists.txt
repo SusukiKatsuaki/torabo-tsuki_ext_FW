@@ -28,5 +28,6 @@ if(CONFIG_ZMK_DYNAMIC_COMBOS)
     # adds src/combo.c / src/keymap.c — so our object (and its subscription)
     # lands ahead of keymap's. Self-guards on the "zmk,dynamic-combos" DT node.
     target_sources(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/combo_engine.c)
-    target_include_directories(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_include_directories(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include
+                                           ${CMAKE_CURRENT_SOURCE_DIR}/../live_feed/include)
 endif()
