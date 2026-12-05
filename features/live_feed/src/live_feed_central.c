@@ -88,7 +88,12 @@ static bool key_pending;
  * takes precedence over LAYER (it is a superset and is what a fresh subscriber
  * needs). Both carry identical payload; only evt_type differs. */
 static uint8_t state_pending;
-static struct { uint8_t type; uint16_t id; uint8_t pressed; } action_pending;
+struct pend_action {
+    uint8_t type;
+    uint16_t id;
+    uint8_t pressed;
+};
+static struct pend_action action_pending;
 static bool action_ready;
 
 static struct k_work feed_work;
@@ -196,7 +201,7 @@ static void feed_work_handler(struct k_work *work) {
     bool send_key;
     uint8_t send_state;
     bool send_action;
-    typeof(action_pending) action;
+    struct pend_action action;
     K_SPINLOCK(&lock) {
         send_key = key_pending;
         lpk = pk;
