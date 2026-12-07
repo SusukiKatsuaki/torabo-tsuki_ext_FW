@@ -901,6 +901,11 @@ function tunnelBlobConf(){
 
 function genConf(model){
   const lines=[]; const name=(state.keyboardName||'').trim();
+  // ZMK split battery proxy: fetch the peripheral's level and expose it as an
+  // additional Battery Service on the central half for the BLE host.
+  lines.push(`# 分割キーボードの左右電池残量をBLEホストへ公開`);
+  lines.push(`CONFIG_ZMK_SPLIT_BLE_CENTRAL_BATTERY_LEVEL_FETCHING=y`);
+  lines.push(`CONFIG_ZMK_SPLIT_BLE_CENTRAL_BATTERY_LEVEL_PROXY=y`);
   if (name && name!=='torabo-tsuki'){
     lines.push(`CONFIG_ZMK_KEYBOARD_NAME="${name}"`);
     if (name.length>27) lines.push(`CONFIG_BT_DEVICE_NAME_MAX=${name.length+1}`);
