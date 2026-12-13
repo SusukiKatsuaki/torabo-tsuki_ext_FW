@@ -28,6 +28,7 @@
 #define LIVE_FEED_EVT_SNAPSHOT 3 /* full current state, sent on (re)subscribe / READ */
 #define LIVE_FEED_EVT_COMBO 5    /* dynamic combo slot activated/released */
 #define LIVE_FEED_EVT_MACRO 6    /* dynamic macro slot started */
+#define LIVE_FEED_EVT_BLE_PROFILE 7 /* selected BLE host profile; position=index, pressed=count */
 
 /* position sentinel for non-KEY events. */
 #define LIVE_FEED_POSITION_NONE 0xFFFFu

@@ -49,6 +49,10 @@
 #include <zmk/event_manager.h>
 #include <zmk/events/position_state_changed.h>
 #include <zmk/events/layer_state_changed.h>
+#if IS_ENABLED(CONFIG_ZMK_BLE)
+#include <zmk/ble.h>
+#include <zmk/events/ble_active_profile_changed.h>
+#endif
 
 /* Studio's RPC-notification event (<zmk/studio/rpc.h>) cannot be included here:
  * it pulls in nanopb headers that are generated PRIVATELY into the app target,
@@ -88,6 +92,10 @@ static bool key_pending;
  * takes precedence over LAYER (it is a superset and is what a fresh subscriber
  * needs). Both carry identical payload; only evt_type differs. */
 static uint8_t state_pending;
+#if IS_ENABLED(CONFIG_ZMK_BLE)
+static uint8_t profile_pending_index;
+static bool profile_pending;
+#endif
 struct pend_action {
     uint8_t type;
     uint16_t id;
@@ -202,6 +210,10 @@ static void feed_work_handler(struct k_work *work) {
     uint8_t send_state;
     bool send_action;
     struct pend_action action;
+#if IS_ENABLED(CONFIG_ZMK_BLE)
+    bool send_profile;
+    uint8_t profile_index;
+#endif
     K_SPINLOCK(&lock) {
         send_key = key_pending;
         lpk = pk;
@@ -211,6 +223,11 @@ static void feed_work_handler(struct k_work *work) {
         send_action = action_ready;
         action = action_pending;
         action_ready = false;
+#if IS_ENABLED(CONFIG_ZMK_BLE)
+        send_profile = profile_pending;
+        profile_index = profile_pending_index;
+        profile_pending = false;
+#endif
     }
 
     if (send_key) {
@@ -234,6 +251,19 @@ static void feed_work_handler(struct k_work *work) {
         fill_state_fields(&e);
         lf_push_evt(&e);
     }
+#if IS_ENABLED(CONFIG_ZMK_BLE)
+    if (send_profile) {
+        struct live_feed_evt e;
+        memset(&e, 0, sizeof(e));
+        e.proto_ver = LIVE_FEED_PROTO_VER;
+        e.evt_type = LIVE_FEED_EVT_BLE_PROFILE;
+        e.position = profile_index;
+        e.pressed = ZMK_BLE_PROFILE_COUNT;
+        e.source = 0;
+        fill_state_fields(&e);
+        lf_push_evt(&e);
+    }
+#endif
     if (send_action) {
         struct live_feed_evt e;
         memset(&e, 0, sizeof(e));
@@ -272,8 +302,17 @@ void live_feed_on_subscribe(bool enabled) {
      * A subscribe happens long after boot, so recomputing here guarantees the
      * snapshot a fresh client receives always carries the post-restore CRC. */
     atomic_set(&crc_dirty, 1);
+#if IS_ENABLED(CONFIG_ZMK_BLE)
+    int active_profile = zmk_ble_active_profile_index();
+#endif
     K_SPINLOCK(&lock) {
         state_pending = LIVE_FEED_EVT_SNAPSHOT; /* precedence over a pending LAYER */
+#if IS_ENABLED(CONFIG_ZMK_BLE)
+        profile_pending = active_profile >= 0 && active_profile < ZMK_BLE_PROFILE_COUNT;
+        if (profile_pending) {
+            profile_pending_index = (uint8_t)active_profile;
+        }
+#endif
     }
     k_work_submit_to_queue(&live_feed_wq, &feed_work);
 }
@@ -311,6 +350,23 @@ static int lf_layer_listener(const zmk_event_t *eh) {
 
 ZMK_LISTENER(live_feed_layer, lf_layer_listener);
 ZMK_SUBSCRIPTION(live_feed_layer, zmk_layer_state_changed);
+
+#if IS_ENABLED(CONFIG_ZMK_BLE)
+static int lf_profile_listener(const zmk_event_t *eh) {
+    const struct zmk_ble_active_profile_changed *ev = as_zmk_ble_active_profile_changed(eh);
+    if (ev && ev->index < ZMK_BLE_PROFILE_COUNT) {
+        K_SPINLOCK(&lock) {
+            profile_pending_index = (uint8_t)ev->index;
+            profile_pending = true;
+        }
+        k_work_submit_to_queue(&live_feed_wq, &feed_work);
+    }
+    return ZMK_EV_EVENT_BUBBLE;
+}
+
+ZMK_LISTENER(live_feed_profile, lf_profile_listener);
+ZMK_SUBSCRIPTION(live_feed_profile, zmk_ble_active_profile_changed);
+#endif
 
 /* A studio RPC notification is raised on keymap save (unsaved-changes status), so
  * treat it as "the keymap may have changed": mark the CRC dirty and let the work
