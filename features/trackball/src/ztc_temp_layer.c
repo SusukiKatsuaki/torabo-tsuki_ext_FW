@@ -25,6 +25,7 @@
 #include <zephyr/device.h>
 #include <drivers/input_processor.h>
 #include <zephyr/logging/log.h>
+#include <string.h>
 #include <zmk/keymap.h>
 #include <zmk/behavior.h>
 #include <zmk/events/position_state_changed.h>
@@ -68,6 +69,20 @@ static bool position_is_excluded(const struct temp_layer_config *config, uint32_
         }
     }
     return false;
+}
+
+/* Resolve against the live keymap so Studio edits take effect immediately.
+ * A transparent binding falls through to the next active layer. */
+static bool position_is_transparent_on_layer(uint8_t layer_index, uint32_t position) {
+    if (position > UINT8_MAX) {
+        return false;
+    }
+    const struct zmk_behavior_binding *binding = zmk_keymap_get_layer_binding_at_idx(
+        zmk_keymap_layer_index_to_id(layer_index), (uint8_t)position);
+    if (!binding || !binding->behavior_dev) {
+        return true;
+    }
+    return strcmp(binding->behavior_dev, DEVICE_DT_NAME(DT_NODELABEL(trans))) == 0;
 }
 
 static bool should_quick_tap(const struct temp_layer_config *config, int64_t last_tapped,
@@ -162,10 +177,16 @@ static int handle_position_state_changed(const struct device *dev, const zmk_eve
         return ret;
     }
     const struct temp_layer_config *cfg = dev->config;
-    if (data->state.is_active && cfg->excluded_positions && cfg->num_positions > 0) {
-        if (!position_is_excluded(cfg, ev->position)) {
-            LOG_DBG("Position not excluded, deactivating layer");
+    if (data->state.is_active) {
+        uint8_t layer = data->state.toggle_layer;
+        bool deactivate = cfg->num_positions > 0
+                              ? !position_is_excluded(cfg, ev->position)
+                              : position_is_transparent_on_layer(layer, ev->position);
+        if (deactivate) {
+            LOG_DBG("Key position %u falls through from temporary layer; deactivating",
+                    ev->position);
             update_layer_state(&data->state, false);
+            k_work_cancel_delayable(&ztc_layer_disable_works[layer]);
         }
     }
     k_mutex_unlock(&data->lock);
@@ -220,12 +241,7 @@ static int temp_layer_handle_event(const struct device *dev, struct input_event 
                                    struct zmk_input_processor_state *state) {
     const struct ztc_snapshot *zs = ztc_live();
 
-    /* enable gate: if temp-layer is off for the currently-active layer, do
-     * nothing. Out-of-range active index => fail open (behave like stock). */
     uint8_t active = zmk_keymap_highest_layer_active();
-    if (active < ZTC_MAX_LAYERS && !zs->layers[active].temp_enable) {
-        return ZMK_INPUT_PROC_CONTINUE;
-    }
 
     /* validated target (INDEX) + timeout from RAM (fallback to DT cells) */
     uint8_t target = zs->temp_target;
@@ -241,6 +257,14 @@ static int temp_layer_handle_event(const struct device *dev, struct input_event 
     int ret = k_mutex_lock(&data->lock, K_FOREVER);
     if (ret < 0) {
         return ZMK_INPUT_PROC_CONTINUE; /* never drop the movement event */
+    }
+
+    /* Do not start AML on layers where it is disabled. If this processor
+     * activated AML, however, keep refreshing its timeout while the pointer
+     * moves even though the AML target layer itself has temp_enable=false. */
+    if (!data->state.is_active && active < ZTC_MAX_LAYERS && !zs->layers[active].temp_enable) {
+        k_mutex_unlock(&data->lock);
+        return ZMK_INPUT_PROC_CONTINUE;
     }
 
     const struct temp_layer_config *cfg = dev->config;
@@ -284,15 +308,11 @@ static const struct zmk_input_processor_driver_api temp_layer_driver_api = {
     .handle_event = temp_layer_handle_event,
 };
 
-#define NEEDS_POSITION_HANDLERS(n, ...) DT_INST_PROP_HAS_IDX(n, excluded_positions, 0)
 #define NEEDS_KEYCODE_HANDLERS(n, ...) (DT_INST_PROP_OR(n, require_prior_idle_ms, 0) > 0)
 
 ZMK_LISTENER(ztc_processor_temp_layer, handle_event_dispatcher);
 ZMK_SUBSCRIPTION(ztc_processor_temp_layer, zmk_layer_state_changed);
-
-#if DT_INST_FOREACH_STATUS_OKAY_VARGS(NEEDS_POSITION_HANDLERS, ||)
 ZMK_SUBSCRIPTION(ztc_processor_temp_layer, zmk_position_state_changed);
-#endif
 
 #if DT_INST_FOREACH_STATUS_OKAY_VARGS(NEEDS_KEYCODE_HANDLERS, ||)
 ZMK_SUBSCRIPTION(ztc_processor_temp_layer, zmk_keycode_state_changed);

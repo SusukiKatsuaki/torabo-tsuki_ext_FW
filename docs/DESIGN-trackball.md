@@ -30,7 +30,7 @@
 
 **全体（temp_layer）：**
 - **切替先レイヤー temp_target**：ボール操作で一時的に切替わる先（既定1、編集可・実在レイヤー数未満に検証）
-- **戻り時間 temp_timeout_ms**：放置後に元へ戻るまで（既定500、編集可・50..30000にクランプ）
+- **戻り時間 temp_timeout_ms**：放置後に元へ戻るまで（既定2000、編集可・50..30000にクランプ）。AML上で透過になっているキーを押すと、元のレイヤーへ即時復帰する。
 
 > 現状の挙動はこのモデルで完全再現可能（§4 の既定値表）。
 
@@ -103,7 +103,7 @@ struct ztc_wire {
 | 2 | SCROLL(水平) / 反転 / 8 | OFF | OFF |
 | 3 | OFF | SCROLL(垂直) / 通常 / 8 | OFF |
 
-temp: target=1, timeout=500。
+temp: target=1, timeout=2000。
 
 ---
 
@@ -127,8 +127,8 @@ temp: target=1, timeout=500。
 - **変更点は3つだけ**（すべて検証済みRAMから）：
   - **timeout**（param2 の代わりにクランプ済みRAM値、未設定はDT既定）
   - **target**（param1 の代わりに検証済みRAM値＝実在レイヤー数未満、外れたらDT既定）
-  - **enable**：handle_event 冒頭で「active layer の temp_enable が false なら何もせず `CONTINUE`」を1行追加（スクロール層で誤発火させない）。
-- overlay で `<&zip_temp_layer 1 500>` を `<&ztc_temp_layer 1 500>` に差し替え＝**単一所有**。param1/param2 はDT既定値（RAM未設定時のフォールバック）。
+  - **enable**：現在のレイヤーで無効ならAMLを新規開始しない。ただしAML作動中のポインター移動では戻りタイマーを更新し続ける。
+- overlay で `<&zip_temp_layer 1 500>` を `<&ztc_temp_layer 1 2000>` に差し替え＝**単一所有**。param1/param2 はDT既定値（RAM未設定時のフォールバック）。
 - 返り値はクランプ：movement イベントに対し `STOP`/負値を**出さない**（param1範囲を冒頭で保証し、純正同様 `CONTINUE`）。
 
 ### 5.3 RAMストア + NVS（`config_state.c` 全面改修）
@@ -141,7 +141,7 @@ temp: target=1, timeout=500。
 - 1 characteristic（READ/WRITE, **ENCRYPT必須**）。WRITE：`offset!=0`/`len!=sizeof`/magic/version を検証 → stack shadow にクランプ組立 → **成功時のみ** `ztc_apply()`＋`ztc_save()`。失敗は `VALUE_NOT_ALLOWED` で無変更。READ は現状を wire で返す。入力スレッドが読む値はスカラ単位で公開。
 
 ### 5.5 devicetree / 撤去
-- stock `torabo_tsuki_lp_right.overlay` は**無改変**。置換はモジュール有効時の overlay/snippet で `<&ztc_pointer>, <&ztc_temp_layer 1 500>` を listener 子に入れる形で行う（最小形は実装設計で確定。`ztc_pointer` がフェイルオープンなので安全）。
+- stock `torabo_tsuki_lp_right.overlay` は**無改変**。置換はモジュール有効時の overlay/snippet で `<&ztc_pointer>, <&ztc_temp_layer 1 2000>` を listener 子に入れる形で行う（最小形は実装設計で確定。`ztc_pointer` がフェイルオープンなので安全）。
 - **撤去**：`input_processor_router.c`/`input_processor_tb_spike.c`/`router_test.overlay`/`spike_test.overlay`＋CMake/binding。`grep tb_router; grep delete-node` が build path から消えること（実装の**最初の工程**）。
 
 ---
@@ -200,7 +200,7 @@ temp: target=1, timeout=500。
 
 ### 11.A temp_layer 単一所有 と overlay（鉄則8の例外を明文化）
 - stock `torabo_tsuki_lp_right.overlay` は `mouse_mode` で `<&zip_temp_layer 1 500>` を参照している。**これを残すと純正temp_layerもコンパイルされ二重所有＝衝突**。
-- → **モジュール有効ビルドでは、listener の該当 input-processors を override** して `zip_temp_layer` 参照を消し `<&ztc_temp_layer 1 500>` にする（モジュール用 overlay 側で。stock ファイル自体は無改変のまま、ビルド時 overlay で上書き）。
+- → **モジュール有効ビルドでは、listener の該当 input-processors を override** して `zip_temp_layer` 参照を消し `<&ztc_temp_layer 1 2000>` にする（モジュール用 overlay 側で。stock ファイル自体は無改変のまま、ビルド時 overlay で上書き）。
 - **ビルド検査ゲート**：モジュール有効時の最終 `.config` に `CONFIG_ZMK_INPUT_PROCESSOR_TEMP_LAYER` が**立っていない**ことを確認（grepで自動チェック）。立っていたら単一所有が崩れている。
 - `ZTC_MAX_LAYERS` は手書き定数禁止。**`ZMK_KEYMAP_LAYERS_LEN` に一致**させる（temp_layer内部の `MAX_LAYERS` と一致必須）。
 

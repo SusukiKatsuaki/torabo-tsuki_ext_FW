@@ -106,7 +106,7 @@ static void fill_defaults(struct ztc_snapshot *s) {
         s->layers[3].temp_enable = false;
     }
     s->temp_target = (ZTC_MAX_LAYERS > 1) ? 1 : 0;
-    s->temp_timeout_ms = 500;
+    s->temp_timeout_ms = 2000;
     /* Coasting is OPT-IN: the shipped default is the exact pre-v3 behavior, so a
      * firmware update never changes how anyone's ball feels until they ask. */
     s->coast.enable = 0;
